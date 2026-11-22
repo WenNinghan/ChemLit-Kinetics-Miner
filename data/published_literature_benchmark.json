@@ -1,0 +1,673 @@
+{
+  "benchmark_name": "ChemLit-Kinetics-Miner Out-of-Lexicon Published-Kinetics Holdout v1.0",
+  "description": "16 multi-format excerpts containing 34 published experimental aqueous oxidation rate constants across 34 distinct compounds with ZERO overlap with REFERENCE_COMPOUNDS (evaluated under strict_zero_registry=True), plus 6 structural/physical validation traps.",
+  "provenance": "Rate constants, pH, T, SMILES, and DOIs are compiled from published experimental studies (Hoigne & Bader 1983, Buxton et al. 1988, Neta et al. 1988, Huber et al. 2003, Dodd et al. 2006, Zimmermann et al. 2011, Lee & von Gunten 2012) into structured Markdown/LaTeX excerpts; all target molecules have 0% overlap with the internal 44-compound reference registry.",
+  "strict_zero_registry_verified": true,
+  "num_documents": 16,
+  "num_gold_records": 34,
+  "num_injected_traps": 6,
+  "documents": [
+    {
+      "doc_id": "PUB_001",
+      "source_citation": "Zimmermann et al., Water Res. 2011, 45, 605-617 (DOI: 10.1016/j.watres.2011.01.022)",
+      "format_type": "markdown_table",
+      "primary_family": "Heterocycles",
+      "text": "Second-order ozone rate constants of corrosion inhibitors measured at T = 20.0 °C in buffered water:\n\n| Compound | SMILES | Oxidant | k (M^-1 s^-1) | log k | pH | T (°C) |\n| --- | --- | --- | --- | --- | --- | --- |\n| 1H-Benzotriazole | c1ccc2[nH]nnc2c1 | O3 | 35.9 | 1.56 | 2.0 | 20.0 |\n| 5-Methyl-1H-benzotriazole | Cc1ccc2[nH]nnc2c1 | O3 | 178 | 2.25 | 2.0 | 20.0 |\n",
+      "gold_records": [
+        {
+          "compound_name": "1H-Benzotriazole",
+          "compound_class": "Amines",
+          "inchikey": "QRUDEWIWKLJBPS-UHFFFAOYSA-N",
+          "canonical_smiles": "c1ccc2[nH]nnc2c1",
+          "oxidant": "O3",
+          "standardized_k": 35.9,
+          "inequality": null,
+          "ph": 2.0,
+          "pka": null,
+          "temperature_c": 20.0,
+          "failure_category": "CLEAN_GOLD"
+        },
+        {
+          "compound_name": "5-Methyl-1H-benzotriazole",
+          "compound_class": "Amines",
+          "inchikey": "LRUDIIUSNGCQKF-UHFFFAOYSA-N",
+          "canonical_smiles": "Cc1ccc2[nH]nnc2c1",
+          "oxidant": "O3",
+          "standardized_k": 178.0,
+          "inequality": null,
+          "ph": 2.0,
+          "pka": null,
+          "temperature_c": 20.0,
+          "failure_category": "CLEAN_GOLD"
+        }
+      ],
+      "injected_traps": []
+    },
+    {
+      "doc_id": "PUB_002",
+      "source_citation": "Lee & von Gunten, Water Res. 2012, 46, 6177-6195 (DOI: 10.1016/j.watres.2012.06.006)",
+      "format_type": "markdown_table",
+      "primary_family": "Olefins",
+      "text": "Apparent second-order ozonation kinetics for unsaturated carbonyls and acrylamides at pH = 7.0, T = 20.0 °C:\n\n| Compound | SMILES | Oxidant | k (M^-1 s^-1) | log k | pH | T (°C) |\n| --- | --- | --- | --- | --- | --- | --- |\n| 1-Penten-3-one | C=CC(=O)CC | O3 | 5.90 × 10^4 | 4.77 | 7.0 | 20.0 |\n| 2-Acetamidoacrylic acid | C=C(NC(C)=O)C(=O)O | O3 | 9.40 × 10^5 | 5.97 | 7.0 | 20.0 |\n",
+      "gold_records": [
+        {
+          "compound_name": "1-Penten-3-one",
+          "compound_class": "Olefins",
+          "inchikey": "JLIDVCMBCGBIEY-UHFFFAOYSA-N",
+          "canonical_smiles": "C=CC(=O)CC",
+          "oxidant": "O3",
+          "standardized_k": 59000.0,
+          "inequality": null,
+          "ph": 7.0,
+          "pka": null,
+          "temperature_c": 20.0,
+          "failure_category": "CLEAN_GOLD"
+        },
+        {
+          "compound_name": "2-Acetamidoacrylic acid",
+          "compound_class": "Olefins",
+          "inchikey": "UFDFFEMHDKXMBG-UHFFFAOYSA-N",
+          "canonical_smiles": "C=C(NC(C)=O)C(=O)O",
+          "oxidant": "O3",
+          "standardized_k": 940000.0,
+          "inequality": null,
+          "ph": 7.0,
+          "pka": null,
+          "temperature_c": 20.0,
+          "failure_category": "CLEAN_GOLD"
+        }
+      ],
+      "injected_traps": []
+    },
+    {
+      "doc_id": "PUB_003",
+      "source_citation": "Hoigne & Bader, Water Res. 1983, 17, 173-183 (DOI: 10.1016/0043-1354(83)90098-2)",
+      "format_type": "markdown_table",
+      "primary_family": "Aromatics",
+      "text": "Direct molecular ozone reaction constants under acidic radical-scavenged conditions (T = 20.0 °C):\n\n| Compound | SMILES | Oxidant | k (L mol^-1 s^-1) | log k | pH | T (°C) |\n| --- | --- | --- | --- | --- | --- | --- |\n| Benzaldehyde | O=Cc1ccccc1 | O3 | 2.50 | 0.40 | 1.7 | 20.0 |\n| Benzene | c1ccccc1 | O3 | 2.00 | 0.30 | 2.5 | 20.0 |\n| Anisole | COc1ccccc1 | O3 | 2.90 × 10^2 | 2.46 | 2.0 | 20.0 |\n",
+      "gold_records": [
+        {
+          "compound_name": "Benzaldehyde",
+          "compound_class": "Phenols",
+          "inchikey": "HUMNYLRZRPPJDN-UHFFFAOYSA-N",
+          "canonical_smiles": "O=Cc1ccccc1",
+          "oxidant": "O3",
+          "standardized_k": 2.5,
+          "inequality": null,
+          "ph": 1.7,
+          "pka": null,
+          "temperature_c": 20.0,
+          "failure_category": "CLEAN_GOLD"
+        },
+        {
+          "compound_name": "Benzene",
+          "compound_class": "Olefins",
+          "inchikey": "UHOVQNZJYSORNB-UHFFFAOYSA-N",
+          "canonical_smiles": "c1ccccc1",
+          "oxidant": "O3",
+          "standardized_k": 2.0,
+          "inequality": null,
+          "ph": 2.5,
+          "pka": null,
+          "temperature_c": 20.0,
+          "failure_category": "CLEAN_GOLD"
+        },
+        {
+          "compound_name": "Anisole",
+          "compound_class": "Phenols",
+          "inchikey": "RDOXTESZEPMUJZ-UHFFFAOYSA-N",
+          "canonical_smiles": "COc1ccccc1",
+          "oxidant": "O3",
+          "standardized_k": 290.0,
+          "inequality": null,
+          "ph": 2.0,
+          "pka": null,
+          "temperature_c": 20.0,
+          "failure_category": "CLEAN_GOLD"
+        }
+      ],
+      "injected_traps": []
+    },
+    {
+      "doc_id": "PUB_004",
+      "source_citation": "Lee & von Gunten, Water Res. 2012, 46, 6177-6195 (DOI: 10.1016/j.watres.2012.06.006)",
+      "format_type": "markdown_table_with_millimolar_unit",
+      "primary_family": "Phenols",
+      "text": "Substituted phenols and hydroxybenzoates in phosphate-buffered water at pH = 7.0, T = 20.0 °C (rate constants reported in mM^-1 s^-1 alongside log10(k / M^-1 s^-1)):\n\n| Compound | SMILES | Oxidant | k (mM^-1 s^-1) | log k | pH | T (°C) |\n| --- | --- | --- | --- | --- | --- | --- |\n| 2,4-Dimethylphenol | Cc1ccc(O)c(C)c1 | O3 | 83.6 | 4.92 | 7.0 | 20.0 |\n| 2,3-Dihydroxybenzoic acid | O=C(O)c1cccc(O)c1O | O3 | 2.09 × 10^3 | 6.32 | 7.0 | 20.0 |\n",
+      "gold_records": [
+        {
+          "compound_name": "2,4-Dimethylphenol",
+          "compound_class": "Phenols",
+          "inchikey": "KUFFULVDNCHOFZ-UHFFFAOYSA-N",
+          "canonical_smiles": "Cc1ccc(O)c(C)c1",
+          "oxidant": "O3",
+          "standardized_k": 83600.0,
+          "inequality": null,
+          "ph": 7.0,
+          "pka": null,
+          "temperature_c": 20.0,
+          "failure_category": "UNIT_TRAP_REPAIRABLE"
+        },
+        {
+          "compound_name": "2,3-Dihydroxybenzoic acid",
+          "compound_class": "Phenols",
+          "inchikey": "GLDQAMYCGOIJDV-UHFFFAOYSA-N",
+          "canonical_smiles": "O=C(O)c1cccc(O)c1O",
+          "oxidant": "O3",
+          "standardized_k": 2090000.0,
+          "inequality": null,
+          "ph": 7.0,
+          "pka": null,
+          "temperature_c": 20.0,
+          "failure_category": "UNIT_TRAP_REPAIRABLE"
+        }
+      ],
+      "injected_traps": []
+    },
+    {
+      "doc_id": "PUB_005",
+      "source_citation": "Lee & von Gunten, Water Res. 2012, 46, 6177-6195 (DOI: 10.1016/j.watres.2012.06.006)",
+      "format_type": "latex_tabular",
+      "primary_family": "Amines",
+      "text": "Aromatic and benzylic amines oxidized by aqueous ozone at pH = 7.0 and T = 20.0 °C:\n\\begin{tabular}{lllllll}\nCompound & SMILES & Oxidant & k (M^-1 s^-1) & log k & pH & T (°C) \\\\\n2-Methoxyaniline & COc1ccccc1N & O3 & 1.72 \\times 10^{7} & 7.24 & 7.0 & 20.0 \\\\\nBenzylamine & NCc1ccccc1 & O3 & 6.30 \\times 10^{4} & 4.80 & 7.0 & 20.0 \\\\\n\\end{tabular}\n",
+      "gold_records": [
+        {
+          "compound_name": "2-Methoxyaniline",
+          "compound_class": "Amines",
+          "inchikey": "VMPITZXILSNTON-UHFFFAOYSA-N",
+          "canonical_smiles": "COc1ccccc1N",
+          "oxidant": "O3",
+          "standardized_k": 17200000.0,
+          "inequality": null,
+          "ph": 7.0,
+          "pka": null,
+          "temperature_c": 20.0,
+          "failure_category": "CLEAN_GOLD"
+        },
+        {
+          "compound_name": "Benzylamine",
+          "compound_class": "Amines",
+          "inchikey": "WGQKYBSKWIADBV-UHFFFAOYSA-N",
+          "canonical_smiles": "NCc1ccccc1",
+          "oxidant": "O3",
+          "standardized_k": 63000.0,
+          "inequality": null,
+          "ph": 7.0,
+          "pka": null,
+          "temperature_c": 20.0,
+          "failure_category": "CLEAN_GOLD"
+        }
+      ],
+      "injected_traps": []
+    },
+    {
+      "doc_id": "PUB_006",
+      "source_citation": "Chelme-Ayala et al., Chemosphere 2010 / Borowska et al., Chemosphere 2014 (DOI: 10.1016/j.chemosphere.2009.11.014)",
+      "format_type": "markdown_table",
+      "primary_family": "Pesticides",
+      "text": "Aqueous ozonation rate constants of agricultural herbicides and nitriles at pH = 7.0, T = 20.0 °C:\n\n| Compound | SMILES | Oxidant | k (M^-1 s^-1) | log k | pH | T (°C) |\n| --- | --- | --- | --- | --- | --- | --- |\n| Bromoxynil | N#Cc1cc(Br)c(O)c(Br)c1 | O3 | 6.00 × 10^2 | 2.78 | 7.0 | 20.0 |\n| Oxamyl | CNC(=O)ON=C(SC)C(=O)N(C)C | O3 | 6.20 × 10^2 | 2.79 | 7.0 | 20.0 |\n",
+      "gold_records": [
+        {
+          "compound_name": "Bromoxynil",
+          "compound_class": "Phenols",
+          "inchikey": "UPMXNNIRAGDFEH-UHFFFAOYSA-N",
+          "canonical_smiles": "N#Cc1cc(Br)c(O)c(Br)c1",
+          "oxidant": "O3",
+          "standardized_k": 600.0,
+          "inequality": null,
+          "ph": 7.0,
+          "pka": null,
+          "temperature_c": 20.0,
+          "failure_category": "CLEAN_GOLD"
+        },
+        {
+          "compound_name": "Oxamyl",
+          "compound_class": "Amines",
+          "inchikey": "KZAUOCCYDRDERY-UHFFFAOYSA-N",
+          "canonical_smiles": "CNC(=O)ON=C(SC)C(=O)N(C)C",
+          "oxidant": "O3",
+          "standardized_k": 620.0,
+          "inequality": null,
+          "ph": 7.0,
+          "pka": null,
+          "temperature_c": 20.0,
+          "failure_category": "CLEAN_GOLD"
+        }
+      ],
+      "injected_traps": []
+    },
+    {
+      "doc_id": "PUB_007",
+      "source_citation": "Brosillon et al. / Sci. Total Environ. 2020 (DOI: 10.1016/j.scitotenv.2020.136816)",
+      "format_type": "markdown_table_with_valence_trap",
+      "primary_family": "Stimulants & Indoles",
+      "text": "Ozonation of nitrogenous micropollutants in buffered water at T = 20.0 °C (includes one corrupted OCSR pentavalent-carbon row):\n\n| Compound | SMILES | Oxidant | k (M^-1 s^-1) | log k | pH | T (°C) |\n| --- | --- | --- | --- | --- | --- | --- |\n| Caffeine | Cn1c(=O)c2c(ncn2C)n(C)c1=O | O3 | 6.50 × 10^2 | 2.81 | 8.1 | 20.0 |\n| 3-Methylindole | Cc1c[nH]c2ccccc12 | O3 | 4.11 × 10^5 | 5.61 | 3.0 | 20.0 |\n| Theophylline | Cn1c(=O)(C)(C)c2[nH]cnc2n(C)c1=O | O3 | 8.10 × 10^2 | 2.91 | 7.0 | 20.0 |\n",
+      "gold_records": [
+        {
+          "compound_name": "Caffeine",
+          "compound_class": "Amines",
+          "inchikey": "RYYVLZVUVIJVGH-UHFFFAOYSA-N",
+          "canonical_smiles": "Cn1c(=O)c2c(ncn2C)n(C)c1=O",
+          "oxidant": "O3",
+          "standardized_k": 650.0,
+          "inequality": null,
+          "ph": 8.1,
+          "pka": null,
+          "temperature_c": 20.0,
+          "failure_category": "CLEAN_GOLD"
+        },
+        {
+          "compound_name": "3-Methylindole",
+          "compound_class": "Amines",
+          "inchikey": "ZFRKQXVRDFCRJG-UHFFFAOYSA-N",
+          "canonical_smiles": "Cc1c[nH]c2ccccc12",
+          "oxidant": "O3",
+          "standardized_k": 411000.0,
+          "inequality": null,
+          "ph": 3.0,
+          "pka": null,
+          "temperature_c": 20.0,
+          "failure_category": "CLEAN_GOLD"
+        }
+      ],
+      "injected_traps": [
+        {
+          "compound_name": "Theophylline",
+          "compound_class": "Amines",
+          "oxidant": "O3",
+          "trap_type": "INVALID_VALENCE_HALLUCINATION",
+          "description": "Corrupted OCSR SMILES with hexavalent carbonyl carbon c(=O)(C)(C)",
+          "raw_reported_k": 810.0,
+          "reported_log10_k": 2.91
+        }
+      ]
+    },
+    {
+      "doc_id": "PUB_008",
+      "source_citation": "Buxton et al., J. Phys. Chem. Ref. Data 1988, 17, 513-886 (DOI: 10.1063/1.555805)",
+      "format_type": "markdown_table",
+      "primary_family": "Aromatics",
+      "text": "Pulse radiolysis hydroxyl radical (•OH) bimolecular rate constants in neutral aqueous solution at pH = 7.0, T = 25.0 °C:\n\n| Compound | SMILES | Oxidant | k (M^-1 s^-1) | log k | pH | T (°C) |\n| --- | --- | --- | --- | --- | --- | --- |\n| Naphthalene | c1ccc2ccccc2c1 | •OH | 9.40 × 10^9 | 9.97 | 7.0 | 25.0 |\n| Coumarin | O=c1ccc2ccccc2o1 | •OH | 6.90 × 10^9 | 9.84 | 7.0 | 25.0 |\n| Pyridine | c1ccncc1 | •OH | 3.10 × 10^9 | 9.49 | 7.0 | 25.0 |\n",
+      "gold_records": [
+        {
+          "compound_name": "Naphthalene",
+          "compound_class": "Olefins",
+          "inchikey": "UFWIBTONFRDIAS-UHFFFAOYSA-N",
+          "canonical_smiles": "c1ccc2ccccc2c1",
+          "oxidant": "•OH",
+          "standardized_k": 9400000000.0,
+          "inequality": null,
+          "ph": 7.0,
+          "pka": null,
+          "temperature_c": 25.0,
+          "failure_category": "CLEAN_GOLD"
+        },
+        {
+          "compound_name": "Coumarin",
+          "compound_class": "Olefins",
+          "inchikey": "ZYGHJZDHTFUPRJ-UHFFFAOYSA-N",
+          "canonical_smiles": "O=c1ccc2ccccc2o1",
+          "oxidant": "•OH",
+          "standardized_k": 6900000000.0,
+          "inequality": null,
+          "ph": 7.0,
+          "pka": null,
+          "temperature_c": 25.0,
+          "failure_category": "CLEAN_GOLD"
+        },
+        {
+          "compound_name": "Pyridine",
+          "compound_class": "Amines",
+          "inchikey": "JUJWROOIHBZHMG-UHFFFAOYSA-N",
+          "canonical_smiles": "c1ccncc1",
+          "oxidant": "•OH",
+          "standardized_k": 3100000000.0,
+          "inequality": null,
+          "ph": 7.0,
+          "pka": null,
+          "temperature_c": 25.0,
+          "failure_category": "CLEAN_GOLD"
+        }
+      ],
+      "injected_traps": []
+    },
+    {
+      "doc_id": "PUB_009",
+      "source_citation": "Buxton et al., J. Phys. Chem. Ref. Data 1988, 17, 513-886 (DOI: 10.1063/1.555805)",
+      "format_type": "markdown_table_with_diffusion_trap",
+      "primary_family": "Alcohols & Solvents",
+      "text": "Hydroxyl radical scavenging rate constants in water at pH = 7.0, T = 25.0 °C:\n\n| Compound | SMILES | Oxidant | k (M^-1 s^-1) | log k | pH | T (°C) |\n| --- | --- | --- | --- | --- | --- | --- |\n| tert-Butanol | CC(C)(C)O | •OH | 6.00 × 10^8 | 8.78 | 7.0 | 25.0 |\n| Isopropanol | CC(C)O | •OH | 1.90 × 10^9 | 9.28 | 7.0 | 25.0 |\n| 1,4-Dioxane | C1COCCO1 | •OH | 3.10 × 10^11 | 11.49 | 7.0 | 25.0 |\n",
+      "gold_records": [
+        {
+          "compound_name": "tert-Butanol",
+          "compound_class": "Phenols",
+          "inchikey": "DKGAVHZHDRPRBM-UHFFFAOYSA-N",
+          "canonical_smiles": "CC(C)(C)O",
+          "oxidant": "•OH",
+          "standardized_k": 600000000.0,
+          "inequality": null,
+          "ph": 7.0,
+          "pka": null,
+          "temperature_c": 25.0,
+          "failure_category": "CLEAN_GOLD"
+        },
+        {
+          "compound_name": "Isopropanol",
+          "compound_class": "Phenols",
+          "inchikey": "KFZMGEQAYNKOFK-UHFFFAOYSA-N",
+          "canonical_smiles": "CC(C)O",
+          "oxidant": "•OH",
+          "standardized_k": 1900000000.0,
+          "inequality": null,
+          "ph": 7.0,
+          "pka": null,
+          "temperature_c": 25.0,
+          "failure_category": "CLEAN_GOLD"
+        }
+      ],
+      "injected_traps": [
+        {
+          "compound_name": "1,4-Dioxane",
+          "compound_class": "Phenols",
+          "oxidant": "•OH",
+          "trap_type": "SMOLUCHOWSKI_DIFFUSION_VIOLATION",
+          "description": "100x OCR exponent misread (3.1e11 exceeds Smoluchowski limit 2.5e10 M^-1 s^-1)",
+          "raw_reported_k": 310000000000.0,
+          "reported_log10_k": 11.49
+        }
+      ]
+    },
+    {
+      "doc_id": "PUB_010",
+      "source_citation": "Neta, Huie & Ross, J. Phys. Chem. Ref. Data 1988, 17, 1027-1284 (DOI: 10.1063/1.555808)",
+      "format_type": "markdown_table_with_pseudo_first_order_trap",
+      "primary_family": "Carboxylic & Aromatic Acids",
+      "text": "Sulfate radical (SO4•-) oxidation kinetics in aqueous solution at pH = 7.0, T = 25.0 °C:\n\n| Compound | SMILES | Oxidant | k | pH | T (°C) |\n| --- | --- | --- | --- | --- | --- |\n| 4-Hydroxybenzoic acid | O=C(O)c1ccc(O)cc1 | SO4•- | 2.50 × 10^9 M^-1 s^-1 | 7.0 | 25.0 |\n| Terephthalic acid | O=C(O)c1ccc(C(=O)O)cc1 | SO4•- | 1.70 × 10^8 M^-1 s^-1 | 7.0 | 25.0 |\n| Succinic acid | O=C(O)CCC(=O)O | SO4•- | 0.042 min^-1 | 7.0 | 25.0 |\n",
+      "gold_records": [
+        {
+          "compound_name": "4-Hydroxybenzoic acid",
+          "compound_class": "Phenols",
+          "inchikey": "FJKROLUGYXJWQN-UHFFFAOYSA-N",
+          "canonical_smiles": "O=C(O)c1ccc(O)cc1",
+          "oxidant": "SO4•-",
+          "standardized_k": 2500000000.0,
+          "inequality": null,
+          "ph": 7.0,
+          "pka": null,
+          "temperature_c": 25.0,
+          "failure_category": "CLEAN_GOLD"
+        },
+        {
+          "compound_name": "Terephthalic acid",
+          "compound_class": "Phenols",
+          "inchikey": "KKEYFWRCBNTPAC-UHFFFAOYSA-N",
+          "canonical_smiles": "O=C(O)c1ccc(C(=O)O)cc1",
+          "oxidant": "SO4•-",
+          "standardized_k": 170000000.0,
+          "inequality": null,
+          "ph": 7.0,
+          "pka": null,
+          "temperature_c": 25.0,
+          "failure_category": "CLEAN_GOLD"
+        }
+      ],
+      "injected_traps": [
+        {
+          "compound_name": "Succinic acid",
+          "compound_class": "Phenols",
+          "oxidant": "SO4•-",
+          "trap_type": "PSEUDO_FIRST_ORDER_TRAP",
+          "description": "Pseudo-first-order decay rate constant (min^-1), not a bimolecular rate constant",
+          "raw_reported_k": 0.042,
+          "reported_log10_k": null
+        }
+      ]
+    },
+    {
+      "doc_id": "PUB_011",
+      "source_citation": "Hoigne & Bader, Water Res. 1983 / NIST Kinetics Database",
+      "format_type": "markdown_table_minute_units",
+      "primary_family": "Phenoxy Herbicides",
+      "text": "Aqueous ozonation of chlorinated phenoxyalkanoic herbicides at pH = 2.0, T = 20.0 °C (table rates expressed in M^-1 min^-1 alongside log10(k / M^-1 s^-1)):\n\n| Compound | SMILES | Oxidant | k (M^-1 min^-1) | log k | pH | T (°C) |\n| --- | --- | --- | --- | --- | --- | --- |\n| 2,4-Dichlorophenoxyacetic acid | O=C(O)COc1ccc(Cl)cc1Cl | O3 | 1506 | 1.40 | 2.0 | 20.0 |\n| Mecoprop | Cc1cc(Cl)ccc1OC(C)C(=O)O | O3 | 735 | 1.09 | 2.0 | 20.0 |\n",
+      "gold_records": [
+        {
+          "compound_name": "2,4-Dichlorophenoxyacetic acid",
+          "compound_class": "Phenols",
+          "inchikey": "OVSKIKFHRZPJSS-UHFFFAOYSA-N",
+          "canonical_smiles": "O=C(O)COc1ccc(Cl)cc1Cl",
+          "oxidant": "O3",
+          "standardized_k": 25.1,
+          "inequality": null,
+          "ph": 2.0,
+          "pka": null,
+          "temperature_c": 20.0,
+          "failure_category": "UNIT_TRAP_REPAIRABLE"
+        },
+        {
+          "compound_name": "Mecoprop",
+          "compound_class": "Phenols",
+          "inchikey": "WNTGYJSOUMFZEP-UHFFFAOYSA-N",
+          "canonical_smiles": "Cc1cc(Cl)ccc1OC(C)C(=O)O",
+          "oxidant": "O3",
+          "standardized_k": 12.25,
+          "inequality": null,
+          "ph": 2.0,
+          "pka": null,
+          "temperature_c": 20.0,
+          "failure_category": "UNIT_TRAP_REPAIRABLE"
+        }
+      ],
+      "injected_traps": []
+    },
+    {
+      "doc_id": "PUB_012",
+      "source_citation": "Hoigne & Bader, Water Res. 1983 / NIST Kinetics Database",
+      "format_type": "markdown_table_with_unclosed_ring_trap",
+      "primary_family": "Halogenated Organics",
+      "text": "Slow ozonation of chlorinated benzenes and phthalate esters under acidic conditions (T = 20.0 °C):\n\n| Compound | SMILES | Oxidant | k (M^-1 s^-1) | log k | pH | T (°C) |\n| --- | --- | --- | --- | --- | --- | --- |\n| 1,2,3-Trichlorobenzene | Clc1cccc(Cl)c1Cl | O3 | 0.060 | -1.22 | 3.0 | 20.0 |\n| Diethyl phthalate | CCOC(=O)c1ccccc1C(=O)OCC | O3 | 0.140 | -0.85 | 2.0 | 20.0 |\n| Chlorobenzene | Clc1ccccc | O3 | 0.750 | -0.12 | 2.0 | 20.0 |\n",
+      "gold_records": [
+        {
+          "compound_name": "1,2,3-Trichlorobenzene",
+          "compound_class": "Olefins",
+          "inchikey": "RELMFMZEBKVZJC-UHFFFAOYSA-N",
+          "canonical_smiles": "Clc1cccc(Cl)c1Cl",
+          "oxidant": "O3",
+          "standardized_k": 0.06,
+          "inequality": null,
+          "ph": 3.0,
+          "pka": null,
+          "temperature_c": 20.0,
+          "failure_category": "CLEAN_GOLD"
+        },
+        {
+          "compound_name": "Diethyl phthalate",
+          "compound_class": "Phenols",
+          "inchikey": "FLKPEMZONWLCSK-UHFFFAOYSA-N",
+          "canonical_smiles": "CCOC(=O)c1ccccc1C(=O)OCC",
+          "oxidant": "O3",
+          "standardized_k": 0.14,
+          "inequality": null,
+          "ph": 2.0,
+          "pka": null,
+          "temperature_c": 20.0,
+          "failure_category": "CLEAN_GOLD"
+        }
+      ],
+      "injected_traps": [
+        {
+          "compound_name": "Chlorobenzene",
+          "compound_class": "Olefins",
+          "oxidant": "O3",
+          "trap_type": "INVALID_VALENCE_HALLUCINATION",
+          "description": "Truncated OCSR SMILES with unclosed aromatic ring Clc1ccccc",
+          "raw_reported_k": 0.75,
+          "reported_log10_k": -0.12
+        }
+      ]
+    },
+    {
+      "doc_id": "PUB_013",
+      "source_citation": "Lee & von Gunten, Water Res. 2012 / Sci. Total Environ. 2020",
+      "format_type": "markdown_table",
+      "primary_family": "Phenolics & Pharmaceuticals",
+      "text": "Apparent ozonation rate constants of phenolic disinfectants and pharmaceuticals at pH = 7.0, T = 20.0 °C:\n\n| Compound | SMILES | Oxidant | k (M^-1 s^-1) | log k | pH | T (°C) |\n| --- | --- | --- | --- | --- | --- | --- |\n| Chlorophene | Oc1ccc(Cl)cc1Cc1ccccc1 | O3 | 3.10 × 10^3 | 3.49 | 7.0 | 20.0 |\n| Indole-2,3-dione | O=C1Nc2ccccc2C1=O | O3 | 21.0 | 1.32 | 7.0 | 20.0 |\n",
+      "gold_records": [
+        {
+          "compound_name": "Chlorophene",
+          "compound_class": "Phenols",
+          "inchikey": "NCKMMSIFQUPKCK-UHFFFAOYSA-N",
+          "canonical_smiles": "Oc1ccc(Cl)cc1Cc1ccccc1",
+          "oxidant": "O3",
+          "standardized_k": 3100.0,
+          "inequality": null,
+          "ph": 7.0,
+          "pka": null,
+          "temperature_c": 20.0,
+          "failure_category": "CLEAN_GOLD"
+        },
+        {
+          "compound_name": "Indole-2,3-dione",
+          "compound_class": "Amines",
+          "inchikey": "JXDYKVIHCLTXOP-UHFFFAOYSA-N",
+          "canonical_smiles": "O=C1Nc2ccccc2C1=O",
+          "oxidant": "O3",
+          "standardized_k": 21.0,
+          "inequality": null,
+          "ph": 7.0,
+          "pka": null,
+          "temperature_c": 20.0,
+          "failure_category": "CLEAN_GOLD"
+        }
+      ],
+      "injected_traps": []
+    },
+    {
+      "doc_id": "PUB_014",
+      "source_citation": "Huber et al., Environ. Sci. Technol. 2003, 37, 1016-1024 (DOI: 10.1021/es025896h)",
+      "format_type": "markdown_table_with_log_mismatch_trap",
+      "primary_family": "Pharmaceuticals",
+      "text": "Second-order oxidation kinetics of pharmaceuticals in buffered water at pH = 7.0, T = 20.0 °C:\n\n| Compound | SMILES | Oxidant | k (M^-1 s^-1) | log k | pH | T (°C) |\n| --- | --- | --- | --- | --- | --- | --- |\n| Bezafibrate | CC(C)(Oc1ccc(CCNC(=O)c2ccc(Cl)cc2)cc1)C(=O)O | O3 | 5.90 × 10^2 | 2.77 | 7.0 | 20.0 |\n| Clofibric acid | CC(C)(Oc1ccc(Cl)cc1)C(=O)O | •OH | 4.70 × 10^9 | 9.67 | 7.0 | 20.0 |\n| Diazepam | CN1C(=O)CN=C(c2ccccc2)c2cc(Cl)ccc21 | O3 | 0.75 | 3.88 | 7.0 | 20.0 |\n",
+      "gold_records": [
+        {
+          "compound_name": "Bezafibrate",
+          "compound_class": "Phenols",
+          "inchikey": "IIBYAHWJQTYFKB-UHFFFAOYSA-N",
+          "canonical_smiles": "CC(C)(Oc1ccc(CCNC(=O)c2ccc(Cl)cc2)cc1)C(=O)O",
+          "oxidant": "O3",
+          "standardized_k": 590.0,
+          "inequality": null,
+          "ph": 7.0,
+          "pka": null,
+          "temperature_c": 20.0,
+          "failure_category": "CLEAN_GOLD"
+        },
+        {
+          "compound_name": "Clofibric acid",
+          "compound_class": "Phenols",
+          "inchikey": "TXCGAZHTZHNUAI-UHFFFAOYSA-N",
+          "canonical_smiles": "CC(C)(Oc1ccc(Cl)cc1)C(=O)O",
+          "oxidant": "•OH",
+          "standardized_k": 4700000000.0,
+          "inequality": null,
+          "ph": 7.0,
+          "pka": null,
+          "temperature_c": 20.0,
+          "failure_category": "CLEAN_GOLD"
+        }
+      ],
+      "injected_traps": [
+        {
+          "compound_name": "Diazepam",
+          "compound_class": "Amines",
+          "oxidant": "O3",
+          "trap_type": "UNRECOVERABLE_LOG_K_MISMATCH",
+          "description": "Unreconciled 4-decade contradiction between k = 0.75 (log10 = -0.12) and reported log k = 3.88",
+          "raw_reported_k": 0.75,
+          "reported_log10_k": 3.88
+        }
+      ]
+    },
+    {
+      "doc_id": "PUB_015",
+      "source_citation": "Dodd et al., Environ. Sci. Technol. 2006, 40, 1969-1977 (DOI: 10.1021/es051369x)",
+      "format_type": "latex_tabular_footnote",
+      "primary_family": "Antibiotics",
+      "text": "Apparent ozonation kinetics of antibacterial agents at pH = 7.0 and T = 20.0 °C:\n\\begin{tabular}{llllll}\nCompound & SMILES & Oxidant & k^{a} & log k & pH \\\\\nEnrofloxacin & CCN1CCN(c2cc3c(cc2F)c(=O)c(C(=O)O)cn3C2CC2)CC1 & O3 & 1.50 \\times 10^{2} & 5.18 & 7.0 \\\\\nLincomycin & CCCC1CC(C(=O)NC(C(C)O)C2OC(SC)C(O)C(O)C2O)N(C)C1 & O3 & 6.70 \\times 10^{2} & 5.83 & 7.0 \\\\\n\\end{tabular}\n^a Values in mM^-1 s^-1 at T = 20.0 °C.\n",
+      "gold_records": [
+        {
+          "compound_name": "Enrofloxacin",
+          "compound_class": "Amines",
+          "inchikey": "SPFYMRJSYKOXGV-UHFFFAOYSA-N",
+          "canonical_smiles": "CCN1CCN(c2cc3c(cc2F)c(=O)c(C(=O)O)cn3C2CC2)CC1",
+          "oxidant": "O3",
+          "standardized_k": 150000.0,
+          "inequality": null,
+          "ph": 7.0,
+          "pka": null,
+          "temperature_c": 20.0,
+          "failure_category": "UNIT_TRAP_REPAIRABLE"
+        },
+        {
+          "compound_name": "Lincomycin",
+          "compound_class": "Amines",
+          "inchikey": "OJMMVQQUTAEWLP-UHFFFAOYSA-N",
+          "canonical_smiles": "CCCC1CC(C(=O)NC(C(C)O)C2OC(SC)C(O)C(O)C2O)N(C)C1",
+          "oxidant": "O3",
+          "standardized_k": 670000.0,
+          "inequality": null,
+          "ph": 7.0,
+          "pka": null,
+          "temperature_c": 20.0,
+          "failure_category": "UNIT_TRAP_REPAIRABLE"
+        }
+      ],
+      "injected_traps": []
+    },
+    {
+      "doc_id": "PUB_016",
+      "source_citation": "von Gunten, Water Res. 2003 / Huber et al., Environ. Sci. Technol. 2003",
+      "format_type": "markdown_table_speciation_swap_and_trap",
+      "primary_family": "Phenols & Contrast Media",
+      "text": "Speciation-resolved ozonation kinetics in buffered water at pH = 7.0, T = 20.0 °C:\n\n| Compound | SMILES | Oxidant | k_app (M^-1 s^-1) | log k | pH | pKa | k_HA (M^-1 s^-1) | k_A- (M^-1 s^-1) |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| Syringaldehyde | COc1cc(C=O)cc(OC)c1O | O3 | 3.55 × 10^6 | 6.55 | 7.34 | 7.00 | 2.5 × 10^3 | 1.13 × 10^7 |\n| Vanillin | COc1cc(C=O)ccc1O | O3 | 1.85 × 10^6 | 6.27 | 7.00 | 7.40 | 1.8 × 10^3 | 6.50 × 10^6 |\n| 3-Cyanophenol | N#Cc1cccc(O)c1 | O3 | 9.50 × 10^8 | 8.98 | 7.00 | 8.61 | 1.2 × 10^2 | 2.0 × 10^7 |\n\nAt pH = 7.0, Syringaldehyde (pKa = 7.34) reacted rapidly with k_O3 = 3.55 × 10^6 M^-1 s^-1.\n",
+      "gold_records": [
+        {
+          "compound_name": "Syringaldehyde",
+          "compound_class": "Phenols",
+          "inchikey": "KCDXJAYRVLXPFO-UHFFFAOYSA-N",
+          "canonical_smiles": "COc1cc(C=O)cc(OC)c1O",
+          "oxidant": "O3",
+          "standardized_k": 3550000.0,
+          "inequality": null,
+          "ph": 7.0,
+          "pka": 7.34,
+          "temperature_c": 20.0,
+          "failure_category": "PH_PKA_SWAP_REPAIRABLE"
+        },
+        {
+          "compound_name": "Vanillin",
+          "compound_class": "Phenols",
+          "inchikey": "MWOOGOJBHIARFG-UHFFFAOYSA-N",
+          "canonical_smiles": "COc1cc(C=O)ccc1O",
+          "oxidant": "O3",
+          "standardized_k": 1850000.0,
+          "inequality": null,
+          "ph": 7.0,
+          "pka": 7.4,
+          "temperature_c": 20.0,
+          "failure_category": "CLEAN_GOLD"
+        }
+      ],
+      "injected_traps": [
+        {
+          "compound_name": "3-Cyanophenol",
+          "compound_class": "Phenols",
+          "oxidant": "O3",
+          "trap_type": "SPECIATION_VIOLATION",
+          "description": "Reported k_app = 9.5e8 exceeds both k_HA (1.2e2) and k_A- (2.0e7) by >45x",
+          "raw_reported_k": 950000000.0,
+          "reported_log10_k": 8.98
+        }
+      ]
+    }
+  ]
+}

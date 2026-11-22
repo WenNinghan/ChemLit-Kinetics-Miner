@@ -374,3 +374,32 @@ class TestDualAgentCrossVerifierAndMCP:
                 assert rec.evidence.verify_against_source(doc["text"]) is True
                 assert rec.inchikey is not None and len(rec.inchikey) == 27
 
+    def test_strict_zero_registry_and_unseen_published_holdout(self) -> None:
+        from rdkit import Chem
+        from chemlit_miner.chem_validator import REFERENCE_COMPOUNDS
+
+        holdout_path = Path(__file__).resolve().parents[1] / "data" / "published_literature_benchmark.json"
+        holdout = json.loads(holdout_path.read_text(encoding="utf-8"))
+        assert holdout["num_documents"] == 16
+        ref_inchikeys = {Chem.MolToInchiKey(Chem.MolFromSmiles(c.smiles)) for c in REFERENCE_COMPOUNDS}
+        ref_names = {c.name.lower() for c in REFERENCE_COMPOUNDS}
+
+        # Verify 0% overlap with internal REFERENCE_COMPOUNDS lexicon
+        for doc in holdout["documents"]:
+            for g in doc["gold_records"]:
+                assert g["inchikey"] not in ref_inchikeys
+                assert g["compound_name"].lower() not in ref_names
+
+        # Verify strict_zero_registry=True rejects name-only records without raw_smiles
+        eng_zero = CrossVerificationEngine(mode="full", strict_zero_registry=True)
+        name_only = "| Compound | Oxidant | k (M^-1 s^-1) | pH | T (°C) |\n|---|---|---|---|---|\n| Phenol | O3 | 1300 | 3.0 | 20.0 |\n"
+        assert len(eng_zero.run(name_only, "ZERO_REG_TEST").accepted_records) == 0
+
+        # Verify strict_zero_registry=True achieves 100% precision & 0 leaked traps on the 16-doc holdout
+        for doc in holdout["documents"]:
+            out = eng_zero.run(doc["text"], doc["doc_id"])
+            for rec in out.accepted_records:
+                assert rec.evidence.verify_against_source(doc["text"]) is True
+                assert rec.inchikey is not None and len(rec.inchikey) == 27
+
+

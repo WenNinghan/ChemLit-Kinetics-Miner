@@ -442,12 +442,13 @@ def validate_chemical_structure(
     compound_name: str,
     raw_smiles: Optional[str] = None,
     allow_lexicon_fallback_on_missing: bool = True,
+    strict_zero_registry: bool = False,
 ) -> Tuple[ChemicalValidationResult, Optional[ReferenceCompound]]:
     """Validate raw SMILES or resolve compound name via RDKit, catching valence & ring errors."""
-    ref = lookup_reference_compound(compound_name)
+    ref = None if strict_zero_registry else lookup_reference_compound(compound_name)
     candidate_smiles = raw_smiles.strip() if raw_smiles and raw_smiles.strip() else None
 
-    if candidate_smiles is None and allow_lexicon_fallback_on_missing and ref is not None:
+    if candidate_smiles is None and allow_lexicon_fallback_on_missing and not strict_zero_registry and ref is not None:
         candidate_smiles = ref.smiles
 
     if candidate_smiles is None:
@@ -784,10 +785,12 @@ class ChemValidator:
         log_k_tolerance: float = 0.08,
         speciation_log_tolerance: float = 0.15,
         diffusion_limit: float = SMOLUCHOWSKI_AQUEOUS_LIMIT,
+        strict_zero_registry: bool = False,
     ) -> None:
         self.log_k_tolerance = log_k_tolerance
         self.speciation_log_tolerance = speciation_log_tolerance
         self.diffusion_limit = diffusion_limit
+        self.strict_zero_registry = strict_zero_registry
 
     def validate(
         self,
@@ -806,7 +809,12 @@ class ChemValidator:
         inequality: Optional[str] = None,
     ) -> ChemicalValidationResult:
         """Run full cheminformatics and physical chemistry audit on a candidate kinetics entry."""
-        chem_res, ref = validate_chemical_structure(compound_name, raw_smiles=raw_smiles)
+        chem_res, ref = validate_chemical_structure(
+            compound_name,
+            raw_smiles=raw_smiles,
+            allow_lexicon_fallback_on_missing=not self.strict_zero_registry,
+            strict_zero_registry=self.strict_zero_registry,
+        )
         errors = list(chem_res.error_codes)
         warnings = list(chem_res.validation_warnings)
 

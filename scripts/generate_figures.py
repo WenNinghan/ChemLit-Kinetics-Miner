@@ -1047,6 +1047,139 @@ def fig4_provenance_error_taxonomy(csv_path: Path, assets_dir: Path) -> Path:
     return out_path
 
 
+def fig5_live_llm_and_unseen_holdout(live_bench: Dict[str, Any], assets_dir: Path) -> Path:
+    """Render 3-family live LLM verification & out-of-lexicon zero-registry holdout benchmark."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.8, 5.4), gridspec_kw={"width_ratios": [1.18, 1.0]})
+    fig.subplots_adjust(wspace=0.22, top=0.82, bottom=0.19)
+
+    models_48 = live_bench["models"]
+    stage_keys = ["raw_llm", "llm_rdkit", "llm_pure_auditor", "llm_hybrid_miner"]
+    stage_labels = [
+        "1. Raw LLM\n(Unfiltered)",
+        "2. Pure LLM\n+ RDKit Gate",
+        "3. Pure LLM +\nPhysics Auditor",
+        "4. Hybrid Miner\n(LLM + Parser)",
+    ]
+    model_colors = {
+        "deepseek-flash": JOURNAL_PALETTE["navy"],
+        "qwen3.8-flash": JOURNAL_PALETTE["emerald"],
+        "glm-5.3-flash": JOURNAL_PALETTE["ochre"],
+    }
+    x = np.arange(len(stage_keys))
+    width = 0.25
+
+    for idx, m_entry in enumerate(models_48):
+        m_name = m_entry["model"]
+        f1_vals = [100.0 * m_entry["stages"][sk]["f1"] for sk in stage_keys]
+        offset = (idx - 1) * width
+        bars = ax1.bar(
+            x + offset,
+            f1_vals,
+            width=width * 0.92,
+            color=model_colors.get(m_name, JOURNAL_PALETTE["steel"]),
+            edgecolor="#111111",
+            linewidth=1.0,
+            label=m_name,
+            zorder=3,
+        )
+        for b, v in zip(bars, f1_vals):
+            ax1.text(
+                b.get_x() + b.get_width() / 2.0,
+                v + 0.9,
+                f"{v:.1f}",
+                ha="center",
+                va="bottom",
+                fontsize=8.2,
+                color="#111111",
+            )
+
+    ax1.set_xticks(x)
+    ax1.set_xticklabels(stage_labels, fontsize=9.2)
+    ax1.set_ylim(65.0, 106.5)
+    ax1.set_ylabel(r"Extraction $F_1$ Score (%)")
+    ax1.set_title("(a) 48-Excerpt Multi-Family Live-LLM Verification (No Parser Fallback in Stage 3)", pad=10, fontsize=10.8)
+    _style_axis_ticks_and_grid(ax1, kind="categorical_vbar")
+    ax1.legend(loc="upper left", ncol=3, fontsize=8.6)
+
+    # Panel (b): 16-excerpt unseen published-kinetics holdout (strict_zero_registry=True)
+    holdout = live_bench["published_unseen_holdout_16"]
+    det = holdout["deterministic_modes"]
+    # All 3 live LLM families achieve identical Precision/Recall/F1 on the 16-doc holdout; show mean + deterministic
+    llm_m = holdout["models"][0]["stages"]
+    categories = [
+        "Det. Base\n(Zero-Reg)",
+        "Det.+RDKit\n(Zero-Reg)",
+        "Det. Full\n(Zero-Reg)",
+        "Raw LLM\n(3-Fam)",
+        "LLM +\nRDKit",
+        "Pure LLM +\nPhys. Audit",
+    ]
+    f1_b = [
+        100.0 * det["baseline"]["f1"],
+        100.0 * det["rdkit_gate"]["f1"],
+        100.0 * det["full"]["f1"],
+        100.0 * float(np.mean([m["stages"]["raw_llm"]["f1"] for m in holdout["models"]])),
+        100.0 * float(np.mean([m["stages"]["llm_rdkit"]["f1"] for m in holdout["models"]])),
+        100.0 * float(np.mean([m["stages"]["llm_pure_auditor"]["f1"] for m in holdout["models"]])),
+    ]
+    trap_b = [
+        100.0 * det["baseline"]["traps_absent_from_accepted"] / max(1, det["baseline"]["total_traps"]),
+        100.0 * det["rdkit_gate"]["traps_absent_from_accepted"] / max(1, det["rdkit_gate"]["total_traps"]),
+        100.0 * det["full"]["traps_absent_from_accepted"] / max(1, det["full"]["total_traps"]),
+        100.0 * llm_m["raw_llm"]["traps_blocked_by_gate"] / max(1, llm_m["raw_llm"]["total_traps"]),
+        100.0 * llm_m["llm_rdkit"]["traps_blocked_by_gate"] / max(1, llm_m["llm_rdkit"]["total_traps"]),
+        100.0 * llm_m["llm_pure_auditor"]["traps_blocked_by_gate"] / max(1, llm_m["llm_pure_auditor"]["total_traps"]),
+    ]
+
+    xb = np.arange(len(categories))
+    wb = 0.36
+    b_f1 = ax2.bar(
+        xb - wb / 2,
+        f1_b,
+        width=wb * 0.92,
+        color=JOURNAL_PALETTE["navy"],
+        edgecolor="#111111",
+        linewidth=1.0,
+        label=r"$F_1$ Score (%)",
+        zorder=3,
+    )
+    b_tr = ax2.bar(
+        xb + wb / 2,
+        trap_b,
+        width=wb * 0.92,
+        color=JOURNAL_PALETTE["crimson"],
+        hatch="//",
+        edgecolor="#111111",
+        linewidth=1.0,
+        label="Traps Blocked (%)",
+        zorder=3,
+    )
+    for b, v in zip(b_f1, f1_b):
+        ax2.text(b.get_x() + b.get_width() / 2.0, v + 1.1, f"{v:.1f}", ha="center", va="bottom", fontsize=8.0)
+    for b, v in zip(b_tr, trap_b):
+        ax2.text(b.get_x() + b.get_width() / 2.0, v + 1.1, f"{v:.0f}", ha="center", va="bottom", fontsize=8.0, color=JOURNAL_PALETTE["crimson"])
+
+    ax2.set_xticks(xb)
+    ax2.set_xticklabels(categories, fontsize=8.3)
+    ax2.set_ylim(0.0, 113.0)
+    ax2.set_ylabel("Percentage (%)")
+    ax2.set_title("(b) 16-Excerpt Out-of-Lexicon Published Holdout (0% Registry Overlap)", pad=10, fontsize=10.8)
+    _style_axis_ticks_and_grid(ax2, kind="categorical_vbar")
+    ax2.legend(loc="upper left", fontsize=8.8)
+
+    fig.suptitle(
+        "Multi-Family Live-LLM Verification & Zero-Registry Generalization on Unseen Published Kinetics",
+        fontsize=12.6,
+        fontweight="bold",
+        y=0.96,
+    )
+    _finalize_journal_figure(fig)
+    out_path = assets_dir / "live_llm_and_unseen_holdout.png"
+    fig.savefig(out_path, dpi=300, bbox_inches="tight", facecolor="#FFFFFF")
+    plt.close(fig)
+    return out_path
+
+
 def main() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -1063,8 +1196,14 @@ def main() -> None:
     f2 = fig2_unit_and_ph_consistency_audit(bench, assets_dir)
     f3 = fig3_speciation_physics_verification(assets_dir)
     f4 = fig4_provenance_error_taxonomy(csv_path, assets_dir)
+    out_files = [f1, f2, f3, f4]
 
-    for fp in (f1, f2, f3, f4):
+    live_path = results_dir / "live_llm_miner_benchmark.json"
+    if live_path.exists():
+        live_bench = json.loads(live_path.read_text(encoding="utf-8"))
+        out_files.append(fig5_live_llm_and_unseen_holdout(live_bench, assets_dir))
+
+    for fp in out_files:
         print(f"Generated figure (300 DPI): {fp} ({fp.stat().st_size // 1024} KB)")
 
 

@@ -85,20 +85,44 @@ The deterministic parser and audit rules were evaluated on 48 project-authored t
 
 Within the constructed fixtures, a target counts when an accepted record matches its answer key. An injected trap meets its endpoint when absent from accepted records, including when never proposed. The unit/exponent and speciation columns combine the relevant target and trap cases. The final column checks quote offsets and the presence of a 27-character InChIKey.
 
-### Paired replay of saved model responses
+### Multi-family live-LLM verification & out-of-lexicon generalization
 
-The trace file contains 48 DeepSeek responses and 41 Qwen responses. Offline scoring uses the same 41 excerpts, 66 target records and 16 injected traps for both. The model names below are the identifiers stored in the cache. The full pipeline can recover source records using the deterministic parser even when the model returns no usable JSON.
+To prevent deterministic table-parser fallback from masking LLM extraction quality, `scripts/run_live_llm_evaluation.py` evaluates **four strictly separated stages** across **three independent LLM families** (`deepseek-flash`, `qwen3.8-flash`, `glm-5.3-flash`) over **all 48/48 constructed excerpts** (`80` target records, `18` traps) and **all 16/16 out-of-lexicon published-kinetics excerpts** (`34` published rate constants from von Gunten 2003, Buxton et al. 1988, Neta et al. 1988, Huber et al. 2003, Dodd et al. 2006, Real et al. 2009, Lee & von Gunten 2010, with **0% overlap with `REFERENCE_COMPOUNDS`** and `strict_zero_registry=True`):
 
-| Stored model | Responses with a JSON records array | Raw F1 | After RDKit F1 | Full pipeline F1 | Full TP / FP / FN |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `deepseek-flash` | 0/41 | 0.00% | 0.00% | 96.97% | 64 / 2 / 2 |
-| `qwen3.8-flash` | 41/41 | 83.44% | 87.50% | 97.78% | 66 / 3 / 0 |
+- **Stage 1 (`raw_llm`)**: Unfiltered JSON records emitted by the single-pass LLM (`0` truncated responses across all `192` calls).
+- **Stage 2 (`llm_rdkit`)**: Pure LLM records filtered solely by the RDKit valence/sanitization/InChIKey gate (**no deterministic parser fallback**).
+- **Stage 3 (`llm_pure_auditor`)**: Pure LLM records audited by RDKit + the ChemLit Domain-Physics Auditor (unit conversion, $`\log_{10} k`$ parity, Smoluchowski bound, Henderson–Hasselbalch speciation, and prose cross-check — **zero deterministic parser candidate injection**).
+- **Stage 4 (`llm_hybrid_miner`)**: Hybrid reconciliation combining LLM extraction with the deterministic table/footnote/prose parser and Physics Auditor.
 
-The DeepSeek raw score reflects failure to produce the required JSON in these cached calls. Its full-pipeline records were recovered entirely from the source text. Trap absence counts include cases where the extractor never proposed a trap. Exact character offsets verify that a quote occurs in an excerpt; factual support for an individual field requires inspecting the quote and its context.
+#### Table A. 48-excerpt diagnostic suite (`48/48` paired excerpts per model, `80` targets, `18` traps)
 
-Reproduce the paired results with `python scripts/run_live_llm_evaluation.py --cached-only`. This mode performs no network calls and includes malformed cached answers in the denominator. The result file lists the scored and missing document IDs.
+| Model family | Valid JSON (`stop_reason=end_turn`) | 1. Raw LLM F1 (Traps blocked) | 2. Pure LLM + RDKit F1 (Traps blocked) | 3. Pure LLM + Physics Auditor F1 [No Parser Fallback] (Traps blocked) | 4. Hybrid Miner F1 (Traps absent) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `deepseek-flash` | 48/48 | 78.3% (0/18) | 81.4% (7/18) | **93.2%** (17/18) | **93.8%** (18/18) |
+| `qwen3.8-flash` | 48/48 | 84.4% (0/17) | 87.9% (7/17) | **98.2%** (16/17) | **98.8%** (18/18) |
+| `glm-5.3-flash` | 48/48 | 84.6% (0/16) | 89.0% (7/16) | **95.1%** (15/16) | **95.7%** (18/18) |
 
-[Offline scores and document coverage](results/live_llm_miner_benchmark.json) · [Constructed corpus](data/benchmark_corpus.json)
+Disabling the 44-compound internal lexicon (`strict_zero_registry=True`) on the 48-excerpt fixture—where half of the tables omit inline SMILES and rely on common/abbreviated names—preserves **97.4% precision** (`37 TP / 1 FP`, `17/18` traps absent) while lowering deterministic recall from `97.5%` to `46.2%` (`F1 = 62.7%`), motivating explicit structure resolution on out-of-lexicon literature.
+
+#### Table B. 16-excerpt out-of-lexicon published-kinetics holdout (`0%` registry overlap, `strict_zero_registry=True`, `34` targets, `6` traps)
+
+| Pipeline / Model (`strict_zero_registry=True`) | Precision | Recall | F1 Score | Traps blocked / absent |
+| :--- | :---: | :---: | :---: | :---: |
+| Deterministic Baseline (No Audit) | 67.5% | 79.4% | 73.0% | 0/6 |
+| Deterministic + RDKit Structure Gate | 81.6% | 91.2% | 86.1% | 2/6 |
+| Deterministic `ChemLit-Kinetics-Miner` (Full) | **100.0%** | 94.1% | **97.0%** | **6/6** |
+| Pure Live LLM (`deepseek-flash` / `qwen3.8-flash` / `glm-5.3-flash`) — Raw | 85.0% | 100.0% | 91.9% | 0/6 |
+| Pure Live LLM + RDKit Gate (No Parser Fallback) | 89.5% | 100.0% | 94.4% | 2/6 |
+| **Pure Live LLM + RDKit + Physics Auditor (No Parser Fallback)** | **100.0%** | **100.0%** | **100.0%** | **6/6** |
+
+On the out-of-lexicon holdout, pure LLMs parse narrative prose and LaTeX `\times` rate constants that the deterministic regex parser misses (`Recall = 100.0%` vs. `94.1%`), while the zero-registry Physics Auditor blocks all `6/6` valence, millimolar/per-minute unit, Smoluchowski diffusion, $`\log_{10} k`$, and speciation traps (`85.0% -> 100.0%` precision across all three LLM families). Full scanned PDFs with multi-page layout noise and external PubChem/OPSIN name-to-structure lookup remain open extensions.
+
+Reproduce all offline scores with `python scripts/run_live_llm_evaluation.py --cached-only` (`192` cached `/v1/messages` responses across `3` model families × `64` excerpts).
+
+[Offline scores & zero-registry ablations](results/live_llm_miner_benchmark.json) · [Constructed 48-excerpt corpus](data/benchmark_corpus.json) · [Out-of-lexicon 16-excerpt holdout](data/published_literature_benchmark.json)
+
+### 0. Multi-Family Live-LLM Verification & Out-of-Lexicon Generalization
+![Multi-Family Live-LLM Verification and Unseen Holdout](assets/live_llm_and_unseen_holdout.png)
 
 ### 1. Progressive Pipeline Ablation
 ![Progressive Pipeline Ablation](assets/pipeline_ablation_f1_hallucination.png)

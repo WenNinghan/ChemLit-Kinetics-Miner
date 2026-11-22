@@ -115,9 +115,11 @@ class CrossVerificationEngine:
         mode: PipelineMode = "full",
         validator: Optional[ChemValidator] = None,
         llm_config: Optional[LLMBackendConfig] = None,
+        strict_zero_registry: bool = False,
     ) -> None:
         self.mode: PipelineMode = mode
-        self.validator = validator or ChemValidator()
+        self.strict_zero_registry: bool = strict_zero_registry
+        self.validator = validator or ChemValidator(strict_zero_registry=strict_zero_registry)
         self.llm_client = OpenAICompatibleExtractorClient(llm_config) if llm_config else None
 
         if mode == "baseline":
@@ -182,6 +184,8 @@ class CrossVerificationEngine:
         return self._run_full_dual_audit(text, doc_id, candidates, prose_mentions)
 
     def _canonical_comp_key(self, name: str) -> str:
+        if self.strict_zero_registry:
+            return name.strip().lower()
         ref = lookup_reference_compound(name)
         return ref.name.lower() if ref else name.strip().lower()
 
@@ -238,7 +242,12 @@ class CrossVerificationEngine:
         reports: List[ChemAuditReport] = []
 
         for rec in candidates:
-            chem_res, _ = validate_chemical_structure(rec.compound_name, raw_smiles=rec.raw_smiles)
+            chem_res, _ = validate_chemical_structure(
+                rec.compound_name,
+                raw_smiles=rec.raw_smiles,
+                allow_lexicon_fallback_on_missing=not self.strict_zero_registry,
+                strict_zero_registry=self.strict_zero_registry,
+            )
             rec.validation = chem_res
             if not chem_res.is_valid_structure:
                 rep = ChemAuditReport(
@@ -407,7 +416,7 @@ class CrossVerificationEngine:
 
                 # Repair A: pH <-> pKa column swap when corroborated by prose or speciation + ref pKa
                 if val.ph_pka_swap_suspected and rec.ph is not None and rec.pka is not None:
-                    ref = lookup_reference_compound(rec.compound_name)
+                    ref = None if self.strict_zero_registry else lookup_reference_compound(rec.compound_name)
                     prose_confirms_swap = (
                         pm is not None
                         and pm.ph is not None
