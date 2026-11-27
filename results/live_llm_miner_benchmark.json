@@ -268,6 +268,295 @@
       }
     }
   ],
+  "models_48_strict_zero_registry": [
+    {
+      "model": "deepseek-flash",
+      "num_evaluated_excerpts": 48,
+      "responses_with_records_array": 48,
+      "truncated_responses": 0,
+      "mean_tokens_per_excerpt": 1783.8,
+      "stages": {
+        "raw_llm": {
+          "label": "1. Raw Single-Pass LLM (deepseek-flash)",
+          "precision": 0.3365,
+          "recall": 0.4375,
+          "f1": 0.3804,
+          "fp_contamination_rate": 0.6635,
+          "trap_absence_rate": 0.0,
+          "traps_absent_from_accepted": 0,
+          "total_traps": 18,
+          "traps_proposed_by_llm": 18,
+          "traps_blocked_by_gate": 0,
+          "tp": 35,
+          "fp": 69,
+          "fn": 45
+        },
+        "llm_rdkit": {
+          "label": "2. Pure deepseek-flash + RDKit Gate",
+          "precision": 0.7447,
+          "recall": 0.4375,
+          "f1": 0.5512,
+          "fp_contamination_rate": 0.2553,
+          "trap_absence_rate": 0.6111,
+          "traps_absent_from_accepted": 11,
+          "total_traps": 18,
+          "traps_proposed_by_llm": 18,
+          "traps_blocked_by_gate": 11,
+          "tp": 35,
+          "fp": 12,
+          "fn": 45
+        },
+        "llm_pure_auditor": {
+          "label": "3. Pure deepseek-flash + RDKit + Physics Auditor (No Parser Fallback)",
+          "precision": 0.9024,
+          "recall": 0.4625,
+          "f1": 0.6116,
+          "fp_contamination_rate": 0.0976,
+          "trap_absence_rate": 0.8889,
+          "traps_absent_from_accepted": 16,
+          "total_traps": 18,
+          "traps_proposed_by_llm": 18,
+          "traps_blocked_by_gate": 16,
+          "tp": 37,
+          "fp": 4,
+          "fn": 43
+        },
+        "llm_hybrid_miner": {
+          "label": "4. Hybrid (deepseek-flash + Deterministic Parser + Physics Auditor)",
+          "precision": 0.925,
+          "recall": 0.4625,
+          "f1": 0.6167,
+          "fp_contamination_rate": 0.075,
+          "trap_absence_rate": 0.9444,
+          "traps_absent_from_accepted": 17,
+          "total_traps": 18,
+          "traps_proposed_by_llm": 18,
+          "traps_blocked_by_gate": 17,
+          "tp": 37,
+          "fp": 3,
+          "fn": 43
+        }
+      }
+    },
+    {
+      "model": "qwen3.8-flash",
+      "num_evaluated_excerpts": 48,
+      "responses_with_records_array": 48,
+      "truncated_responses": 0,
+      "mean_tokens_per_excerpt": 956.9,
+      "stages": {
+        "raw_llm": {
+          "label": "1. Raw Single-Pass LLM (qwen3.8-flash)",
+          "precision": 0.38,
+          "recall": 0.475,
+          "f1": 0.4222,
+          "fp_contamination_rate": 0.62,
+          "trap_absence_rate": 0.0556,
+          "traps_absent_from_accepted": 1,
+          "total_traps": 18,
+          "traps_proposed_by_llm": 17,
+          "traps_blocked_by_gate": 0,
+          "tp": 38,
+          "fp": 62,
+          "fn": 42
+        },
+        "llm_rdkit": {
+          "label": "2. Pure qwen3.8-flash + RDKit Gate",
+          "precision": 0.7917,
+          "recall": 0.475,
+          "f1": 0.5937,
+          "fp_contamination_rate": 0.2083,
+          "trap_absence_rate": 0.6111,
+          "traps_absent_from_accepted": 11,
+          "total_traps": 18,
+          "traps_proposed_by_llm": 17,
+          "traps_blocked_by_gate": 10,
+          "tp": 38,
+          "fp": 10,
+          "fn": 42
+        },
+        "llm_pure_auditor": {
+          "label": "3. Pure qwen3.8-flash + RDKit + Physics Auditor (No Parser Fallback)",
+          "precision": 0.9286,
+          "recall": 0.4875,
+          "f1": 0.6393,
+          "fp_contamination_rate": 0.0714,
+          "trap_absence_rate": 0.8889,
+          "traps_absent_from_accepted": 16,
+          "total_traps": 18,
+          "traps_proposed_by_llm": 17,
+          "traps_blocked_by_gate": 15,
+          "tp": 39,
+          "fp": 3,
+          "fn": 41
+        },
+        "llm_hybrid_miner": {
+          "label": "4. Hybrid (qwen3.8-flash + Deterministic Parser + Physics Auditor)",
+          "precision": 0.9512,
+          "recall": 0.4875,
+          "f1": 0.6446,
+          "fp_contamination_rate": 0.0488,
+          "trap_absence_rate": 0.9444,
+          "traps_absent_from_accepted": 17,
+          "total_traps": 18,
+          "traps_proposed_by_llm": 17,
+          "traps_blocked_by_gate": 16,
+          "tp": 39,
+          "fp": 2,
+          "fn": 41
+        }
+      }
+    },
+    {
+      "model": "glm-5.3-flash",
+      "num_evaluated_excerpts": 48,
+      "responses_with_records_array": 48,
+      "truncated_responses": 0,
+      "mean_tokens_per_excerpt": 953.6,
+      "stages": {
+        "raw_llm": {
+          "label": "1. Raw Single-Pass LLM (glm-5.3-flash)",
+          "precision": 0.3725,
+          "recall": 0.475,
+          "f1": 0.4176,
+          "fp_contamination_rate": 0.6275,
+          "trap_absence_rate": 0.1111,
+          "traps_absent_from_accepted": 2,
+          "total_traps": 18,
+          "traps_proposed_by_llm": 16,
+          "traps_blocked_by_gate": 0,
+          "tp": 38,
+          "fp": 64,
+          "fn": 42
+        },
+        "llm_rdkit": {
+          "label": "2. Pure glm-5.3-flash + RDKit Gate",
+          "precision": 0.7755,
+          "recall": 0.475,
+          "f1": 0.5891,
+          "fp_contamination_rate": 0.2245,
+          "trap_absence_rate": 0.6111,
+          "traps_absent_from_accepted": 11,
+          "total_traps": 18,
+          "traps_proposed_by_llm": 16,
+          "traps_blocked_by_gate": 9,
+          "tp": 38,
+          "fp": 11,
+          "fn": 42
+        },
+        "llm_pure_auditor": {
+          "label": "3. Pure glm-5.3-flash + RDKit + Physics Auditor (No Parser Fallback)",
+          "precision": 0.8837,
+          "recall": 0.475,
+          "f1": 0.6179,
+          "fp_contamination_rate": 0.1163,
+          "trap_absence_rate": 0.8889,
+          "traps_absent_from_accepted": 16,
+          "total_traps": 18,
+          "traps_proposed_by_llm": 16,
+          "traps_blocked_by_gate": 14,
+          "tp": 38,
+          "fp": 5,
+          "fn": 42
+        },
+        "llm_hybrid_miner": {
+          "label": "4. Hybrid (glm-5.3-flash + Deterministic Parser + Physics Auditor)",
+          "precision": 0.9048,
+          "recall": 0.475,
+          "f1": 0.623,
+          "fp_contamination_rate": 0.0952,
+          "trap_absence_rate": 0.9444,
+          "traps_absent_from_accepted": 17,
+          "total_traps": 18,
+          "traps_proposed_by_llm": 16,
+          "traps_blocked_by_gate": 15,
+          "tp": 38,
+          "fp": 4,
+          "fn": 42
+        }
+      }
+    }
+  ],
+  "paired_stage_contrasts_48": [
+    {
+      "model": "deepseek-flash",
+      "contrast": "llm_pure_auditor_vs_raw_llm",
+      "delta_f1_pp_mean": 14.92,
+      "delta_f1_pp_95ci": [
+        9.89,
+        20.26
+      ],
+      "mean_error_delta_per_doc": -0.604,
+      "valid_targets_lost": 0,
+      "wilcoxon_p_raw": 8e-06,
+      "wilcoxon_p_holm": 4.8e-05
+    },
+    {
+      "model": "deepseek-flash",
+      "contrast": "llm_pure_auditor_vs_llm_rdkit",
+      "delta_f1_pp_mean": 11.81,
+      "delta_f1_pp_95ci": [
+        6.87,
+        17.39
+      ],
+      "mean_error_delta_per_doc": -0.458,
+      "valid_targets_lost": 0,
+      "wilcoxon_p_raw": 0.000253,
+      "wilcoxon_p_holm": 0.000759
+    },
+    {
+      "model": "qwen3.8-flash",
+      "contrast": "llm_pure_auditor_vs_raw_llm",
+      "delta_f1_pp_mean": 13.72,
+      "delta_f1_pp_95ci": [
+        8.8,
+        19.12
+      ],
+      "mean_error_delta_per_doc": -0.521,
+      "valid_targets_lost": 0,
+      "wilcoxon_p_raw": 1.8e-05,
+      "wilcoxon_p_holm": 9e-05
+    },
+    {
+      "model": "qwen3.8-flash",
+      "contrast": "llm_pure_auditor_vs_llm_rdkit",
+      "delta_f1_pp_mean": 10.33,
+      "delta_f1_pp_95ci": [
+        5.62,
+        15.71
+      ],
+      "mean_error_delta_per_doc": -0.375,
+      "valid_targets_lost": 0,
+      "wilcoxon_p_raw": 0.000565,
+      "wilcoxon_p_holm": 0.00113
+    },
+    {
+      "model": "glm-5.3-flash",
+      "contrast": "llm_pure_auditor_vs_raw_llm",
+      "delta_f1_pp_mean": 10.56,
+      "delta_f1_pp_95ci": [
+        6.48,
+        15.19
+      ],
+      "mean_error_delta_per_doc": -0.417,
+      "valid_targets_lost": 0,
+      "wilcoxon_p_raw": 2e-05,
+      "wilcoxon_p_holm": 9e-05
+    },
+    {
+      "model": "glm-5.3-flash",
+      "contrast": "llm_pure_auditor_vs_llm_rdkit",
+      "delta_f1_pp_mean": 6.15,
+      "delta_f1_pp_95ci": [
+        2.79,
+        10.09
+      ],
+      "mean_error_delta_per_doc": -0.229,
+      "valid_targets_lost": 0,
+      "wilcoxon_p_raw": 0.001953,
+      "wilcoxon_p_holm": 0.001953
+    }
+  ],
   "deterministic_zero_registry_ablation_48": {
     "with_reference_registry": {
       "baseline": {

@@ -607,6 +607,15 @@ def main() -> None:
         )
         for m in models
     ]
+    eval_48_zero_reg = [
+        evaluate_llm_model(
+            m,
+            paired_48,
+            {d["doc_id"]: traces_by_model[m][d["doc_id"]] for d in paired_48},
+            strict_zero_registry=True,
+        )
+        for m in models
+    ]
     eval_16 = (
         [
             evaluate_llm_model(
@@ -620,6 +629,82 @@ def main() -> None:
         if paired_16
         else []
     )
+
+    # Compute excerpt-cluster paired bootstrap 95% CIs and Holm-adjusted Wilcoxon p-values
+    import numpy as np
+    from scipy.stats import wilcoxon
+
+    def _per_doc_counts(m_name: str, docs_list: List[Dict[str, Any]], zero_reg: bool) -> Dict[str, List[Tuple[int, int, int]]]:
+        eng_full = CrossVerificationEngine(mode="full", strict_zero_registry=zero_reg)
+        parser = eng_full.parser
+        per_stage: Dict[str, List[Tuple[int, int, int]]] = {"raw_llm": [], "llm_rdkit": [], "llm_pure_auditor": []}
+        for doc in docs_list:
+            did = doc["doc_id"]
+            txt = doc["text"]
+            raw_txt = traces_by_model[m_name][did]["raw_response"]
+            cands = _llm_json_to_candidates(did, txt, raw_txt, strict_zero_registry=zero_reg)
+            _, prose_mentions = parser.parse_document(text=txt, doc_id=did, page_num=1)
+            stage_map = {
+                "raw_llm": cands,
+                "llm_rdkit": eng_full._run_rdkit_gate(txt, did, copy.deepcopy(cands)).accepted_records,
+                "llm_pure_auditor": eng_full._run_full_dual_audit(txt, did, copy.deepcopy(cands), prose_mentions).accepted_records,
+            }
+            gold_list = doc["gold_records"]
+            for sk, acc in stage_map.items():
+                mg = set()
+                tp_d = fp_d = 0
+                for rec in acc:
+                    hi = None
+                    for gi, g in enumerate(gold_list):
+                        if gi not in mg and _record_matches_gold_mode(rec, g, zero_reg):
+                            hi = gi
+                            break
+                    if hi is not None:
+                        tp_d += 1
+                        mg.add(hi)
+                    else:
+                        fp_d += 1
+                fn_d = len(gold_list) - len(mg)
+                per_stage[sk].append((tp_d, fp_d, fn_d))
+        return per_stage
+
+    rng_b = np.random.default_rng(2026)
+    paired_contrasts = []
+    for m_name in models:
+        pdc = _per_doc_counts(m_name, paired_48, zero_reg=False)
+        for s_hi, s_lo in (("llm_pure_auditor", "raw_llm"), ("llm_pure_auditor", "llm_rdkit")):
+            arr_hi = np.asarray(pdc[s_hi], dtype=float)
+            arr_lo = np.asarray(pdc[s_lo], dtype=float)
+            n_d = len(arr_hi)
+            idx_b = rng_b.integers(0, n_d, size=(10000, n_d))
+            sum_hi = arr_hi[idx_b].sum(axis=1)
+            sum_lo = arr_lo[idx_b].sum(axis=1)
+            f1_hi_b = 2 * sum_hi[:, 0] / np.maximum(1.0, 2 * sum_hi[:, 0] + sum_hi[:, 1] + sum_hi[:, 2])
+            f1_lo_b = 2 * sum_lo[:, 0] / np.maximum(1.0, 2 * sum_lo[:, 0] + sum_lo[:, 1] + sum_lo[:, 2])
+            diff_pp = (f1_hi_b - f1_lo_b) * 100.0
+            # Excerpt-level error count reduction (FP + FN) for paired Wilcoxon signed-rank test
+            err_lo = arr_lo[:, 1] + arr_lo[:, 2]
+            err_hi = arr_hi[:, 1] + arr_hi[:, 2]
+            nz = err_lo != err_hi
+            p_wil = float(wilcoxon(err_lo[nz], err_hi[nz]).pvalue) if np.any(nz) else 1.0
+            false_rej_valid = int(sum(max(0, int(lo_tp - hi_tp)) for (lo_tp, _, _), (hi_tp, _, _) in zip(pdc[s_lo], pdc[s_hi])))
+            paired_contrasts.append(
+                {
+                    "model": m_name,
+                    "contrast": f"{s_hi}_vs_{s_lo}",
+                    "delta_f1_pp_mean": round(float(diff_pp.mean()), 2),
+                    "delta_f1_pp_95ci": [round(float(np.percentile(diff_pp, 2.5)), 2), round(float(np.percentile(diff_pp, 97.5)), 2)],
+                    "mean_error_delta_per_doc": round(float((err_hi - err_lo).mean()), 3),
+                    "valid_targets_lost": false_rej_valid,
+                    "wilcoxon_p_raw": round(p_wil, 6),
+                }
+            )
+    # Holm step-down adjustment across all 6 pre-specified contrasts
+    ord_idx = sorted(range(len(paired_contrasts)), key=lambda i: paired_contrasts[i]["wilcoxon_p_raw"])
+    run_max = 0.0
+    for rnk, oi in enumerate(ord_idx):
+        run_max = max(run_max, min(1.0, paired_contrasts[oi]["wilcoxon_p_raw"] * (len(paired_contrasts) - rnk)))
+        paired_contrasts[oi]["wilcoxon_p_holm"] = round(run_max, 6)
 
     det_48_default = evaluate_deterministic_suite(corpus_docs, strict_zero_registry=False)
     det_48_zero_reg = evaluate_deterministic_suite(corpus_docs, strict_zero_registry=True)
@@ -637,6 +722,8 @@ def main() -> None:
             for m in models
         },
         "models": eval_48,
+        "models_48_strict_zero_registry": eval_48_zero_reg,
+        "paired_stage_contrasts_48": paired_contrasts,
         "deterministic_zero_registry_ablation_48": {
             "with_reference_registry": det_48_default,
             "strict_zero_registry": det_48_zero_reg,

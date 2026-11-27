@@ -1,256 +1,86 @@
 # ChemLit-Kinetics-Miner
 
-**Evidence-Traceable Scientific Literature Extraction & Cheminformatics/Physics Verification Pipeline for Aqueous Oxidation Kinetics (with MCP Server & CLI)**
+Extracting aqueous oxidation rate constants ($`k_{\mathrm{O_3}}`$, $`k_{\bullet\mathrm{OH}}`$, $`k_{\mathrm{SO_4^{\bullet-}}}`$, $`k_{\mathrm{ClO^\bullet}}`$) from tables and prose introduces recurring errors: invalid chemical valences, millimolar or per-minute unit shifts, exponent misreads, and transposed $`\mathrm{pH}`$/$`\mathrm{p}K_a`$ columns. This repository pairs deterministic and language-model extraction with RDKit structure sanitization, unit normalization, Smoluchowski diffusion bounds, and Henderson–Hasselbalch speciation checks.
 
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](#installation--reproducibility)
-[![RDKit Powered](https://img.shields.io/badge/Cheminformatics-RDKit-008B8B.svg)](#cheminformatics--domain-physics-audit-rules)
-[![MCP JSON-RPC 2.0](https://img.shields.io/badge/MCP_Server-JSON--RPC_2.0-6A3D9A.svg)](#model-context-protocol-mcp-integration)
-[![License: MIT](https://img.shields.io/badge/License-MIT-2CA02C.svg)](LICENSE)
+## 1. Domain validation rules
 
-`ChemLit-Kinetics-Miner` is a closed-loop **AI4Science literature curation and domain-physics verification engine** designed to mine bimolecular aqueous oxidation rate constants ($`k_{\text{O}_3}`$, $`k_{\bullet\text{OH}}`$, $`k_{\text{SO}_4^{\bullet-}}`$, $`k_{\text{ClO}^\bullet}`$), experimental water-chemistry conditions ($`\text{pH}`$, $`T`$, $`\text{p}K_a`$, buffer matrix, radical scavengers), and canonical molecular structures (`SMILES`, `InChIKey`) from noisy environmental chemistry papers.
-
----
-
-## Bridging Three Research & Systems Pillars
-
-`ChemLit-Kinetics-Miner` unifies three complementary lines of work into a single verifiable scientific extraction stack:
-
-1. **`DECAT` (Environmental Aquatic Chemistry & Reaction Kinetics Curation)**: Domain-grounded modeling of ozone and radical oxidation kinetics across dissociating organic micropollutants (phenols, sulfonamides, $`\beta`$-blockers, $`s`$-triazines, olefins, and amines), enforcing physical rate bounds and Henderson–Hasselbalch speciation laws.
-2. **`shiye` / 识页 (Local-First Scientific Document & Formula/Table OCR Parsing)**: Tolerant parsing of Markdown pipe tables, LaTeX `\begin{tabular}` environments, table footnotes, and OCR-degraded scientific notations (`(3.2 ± 0.4) × 10^5 M^-1 s^-1`, `1.8 \cdot 10^{-2} L mol^{-1} s^{-1}`, `k_O3 < 0.1`, `10⁵`, `l0^5`, `1O^3`).
-3. **`OmniHarness` & `local-chat-insights` (Dual-Agent Cross-Verification & Provenance)**: A `Generator × Domain-Physics Auditor` architecture that cross-checks extracted table rows against body prose, deterministically repairs recoverable OCR/column-shift errors, rejects chemical/physical hallucinations, and binds every accepted record to an exact `[char_start:char_end]` verbatim document span.
-
-```mermaid
-flowchart LR
-    A["Scientific Literature Excerpt<br/>(Markdown / LaTeX Table + OCR Prose)"] --> B["Agent 1: Scientific Kinetics Parser<br/>(Table, Footnote & Prose Extraction)"]
-    B --> C["RDKit Cheminformatics Gate<br/>(Sanitization, Valence, Stereochem InChIKey)"]
-    C --> D["Physical Chemistry & Unit Auditor<br/>(Unit Norm, log10 k Parity, Smoluchowski, Speciation)"]
-    D --> E["Agent 2: Table x Prose Reconciler<br/>(Auto-Repair OCR Shifts & pH↔pKa Swaps)"]
-    E --> F["Verified ReactionKineticsRecord<br/>+ Exact EvidenceSpan + ChemAuditReport"]
-    F --> G["MCP JSON-RPC 2.0 Server & CLI<br/>(Claude Code / Codex / OmniHarness)"]
-```
-
----
-
-## Cheminformatics & Domain-Physics Audit Rules
-
-Single-pass LLM and naive regex extractors routinely contaminate kinetic databases with broken OCSR SMILES, $`1000\times`$ millimolar unit inversions, OCR exponent misreads, and transposed $`\text{pH}/\text{p}K_a`$ columns. `ChemLit-Kinetics-Miner` enforces four hard scientific guardrails:
-
-### 1. RDKit Valence, Ring & Skeleton Verification (`chemlit_miner/chem_validator.py`)
-- Sanitizes raw SMILES via `RDKit` (`DetectChemistryProblems` + `SanitizeMol` + `AssignStereochemistry`), rejecting pentavalent carbons (e.g., `CC(=O)(=O)C`), pentavalent neutral nitrogens, and unclosed aromatic rings (`c1ccccc`).
-- Computes canonical isomeric `SMILES`, 27-character `InChIKey`, Hill molecular formula, monoisotopic mass, and net formal charge.
-- Cross-checks the 14-character `InChIKey` connectivity layer against named micropollutant skeletons to catch LLM name–structure mismatches.
-
-### 2. Second-Order Unit Normalization & Logarithmic Parity Check
-All second-order rate constants are converted to canonical $`\text{M}^{-1}\text{s}^{-1}`$ ($`\equiv \text{L}\cdot\text{mol}^{-1}\cdot\text{s}^{-1}`$):
+1. **Structure sanitization (`chemlit_miner/chem_validator.py`)**: Candidate SMILES are parsed with RDKit (`DetectChemistryProblems` + `SanitizeMol` + `AssignStereochemistry`) to reject pentavalent carbons or nitrogens and unclosed rings, producing canonical SMILES and 27-character `InChIKey` identifiers.
+2. **Second-order unit conversion and logarithmic parity**: Rate constants are converted to $`\mathrm{M^{-1}s^{-1}}`$ ($`1\;\mathrm{mM^{-1}s^{-1}} = 10^3\;\mathrm{M^{-1}s^{-1}}`$, $`1\;\mathrm{M^{-1}min^{-1}} = \frac{1}{60}\;\mathrm{M^{-1}s^{-1}}`$, $`1\;\mathrm{cm^3\,molecule^{-1}s^{-1}} = 10^{-3}N_{\mathrm{A}}\;\mathrm{M^{-1}s^{-1}}`$). Pseudo-first-order units ($`\mathrm{s^{-1}}`$, $`\mathrm{min^{-1}}`$) are rejected. When $`\log_{10} k`$ is also reported, candidates must satisfy $`\lvert \log_{10} k_{\mathrm{norm}} - \text{reported }\log_{10} k \rvert \le 0.08`$.
+3. **Diffusion and temperature bounds**: Bimolecular aqueous rate constants must satisfy $`0 \lt k_{\mathrm{norm}} \le 2.5 \times 10^{10}\;\mathrm{M^{-1}s^{-1}}`$ and $`T_{\mathrm{K}} = T_{^\circ\mathrm{C}} + 273.15 \gt 0`$.
+4. **Acid–base speciation (`verify_speciation_physics`)**: When intrinsic species rate constants and $`\mathrm{p}K_a`$ values are given, apparent rates are checked against monoprotic or diprotic speciation:
 
 ```math
-1\;\text{mM}^{-1}\text{s}^{-1} = 10^3\;\text{M}^{-1}\text{s}^{-1}, \qquad 1\;\text{M}^{-1}\text{min}^{-1} = \frac{1}{60}\;\text{M}^{-1}\text{s}^{-1}, \qquad 1\;\text{cm}^3\,\text{molecule}^{-1}\text{s}^{-1} = 10^{-3} N_{\text{A}}\;\text{M}^{-1}\text{s}^{-1}
+k_{\mathrm{app}}(\mathrm{pH}) = \alpha_0(\mathrm{pH})\,k_{\mathrm{HA}} + \alpha_1(\mathrm{pH})\,k_{\mathrm{A^-}}, \qquad \alpha_1(\mathrm{pH}) = \frac{1}{1 + 10^{\mathrm{p}K_a - \mathrm{pH}}}.
 ```
 
-Pseudo-first-order decay constants ($`\text{min}^{-1}`$, $`\text{s}^{-1}`$) lacking oxidant concentration dimensions are flagged (`PSEUDO_FIRST_ORDER_UNIT`). Whenever $`\log_{10} k`$ is co-reported, the auditor enforces:
-
-```math
-\left|\log_{10}\!\left(k_{\text{norm}}\right) - \text{reported }\log_{10} k\right| \le \tau \quad (\tau = 0.08)
-```
-
-catching $`10\times\text{--}1000\times`$ OCR exponent misreads and omitted footnote unit multipliers.
-
-### 3. Smoluchowski Aqueous Diffusion Bound & Thermodynamic Bounds
-Bimolecular aqueous oxidation reactions cannot exceed the Smoluchowski diffusion-controlled encounter limit at ambient conditions:
-
-```math
-0 < k_{\text{norm}} \le k_{\text{diff, max}} = 2.5 \times 10^{10}\;\text{M}^{-1}\text{s}^{-1}, \qquad T_{\text{K}} = T_{^\circ\text{C}} + 273.15 > 0\;\text{K}
-```
-
-### 4. Henderson–Hasselbalch Acid–Base Speciation Physics
-Because ozone ($`E^\circ = 2.07\;\text{V}`$) is a highly selective electrophile, deprotonated phenolate ($`\text{A}^-`$) and neutral amine ($`\text{B}`$) species react $`10^4\text{--}10^7\times`$ faster than their conjugate acids ($`\text{HA}`$ / $`\text{BH}^+`$). When intrinsic species constants $`(k_{\text{HA}}, k_{\text{A}^-})`$ and $`\text{p}K_a`$ are available, the auditor verifies:
-
-```math
-k_{\text{app}}(\text{pH}) = \alpha_0(\text{pH})\,k_{\text{HA}} + \alpha_1(\text{pH})\,k_{\text{A}^-}, \qquad \alpha_1(\text{pH}) = \frac{1}{1 + 10^{\text{p}K_a - \text{pH}}}, \quad \alpha_0(\text{pH}) = 1 - \alpha_1(\text{pH})
-```
-
-(with full diprotic extension $`\alpha_0 k_0 + \alpha_1 k_1 + \alpha_2 k_2`$ for ampholytes). If $`k_{\text{app}}`$ fails under reported $`(\text{pH}, \text{p}K_a)`$ but satisfies the equation upon transposing $`\text{pH} \leftrightarrow \text{p}K_a`$ (corroborated by prose/reference $`\text{p}K_a`$), the auditor deterministically unswaps the transposed table columns (`AUTO_REPAIRED`).
+If a table row fails under reported $`(\mathrm{pH}, \mathrm{p}K_a)`$ but satisfies the relation after swapping the two columns and agrees with prose $`\mathrm{p}K_a`$, the columns are unswapped and logged as `AUTO_REPAIRED`.
 
 ---
 
-## Evaluation on constructed excerpts
+## 2. Live multi-family evaluation, paired inference, and lexicon dependence
 
-The deterministic parser and audit rules were evaluated on 48 project-authored test excerpts, with 80 target records and 18 injected traps. The builder specifies the tables, prose, corruptions and expected answers. Some source notes cite related literature. The fixtures exercise six chemical families and known failure modes. Performance on independently sampled papers and scans remains unmeasured.
+`scripts/run_live_llm_evaluation.py` evaluates three language-model families (`deepseek-flash`, `qwen3.8-flash`, `glm-5.3-flash`; 192 cached `/v1/messages` calls, zero truncated responses) across two datasets while separating pure LLM auditing from deterministic parser fallback:
 
-| Pipeline Configuration | Precision | Recall | F1 Score | FP Contamination ↓ | Injected traps absent from accepted output | Unit / exponent endpoint met | Speciation / pH endpoint met | Exact text offsets + InChIKey present |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **1. Baseline Single-Pass Extractor** | 58.1% | 67.5% | 62.4% | 41.9% | 0.0% (0/18) | 0.0% | 0.0% | 0.0% |
-| **2. Extractor + RDKit Structure Gate** | 68.5% | 76.2% | 72.2% | 31.5% | 38.9% (7/18)* | 33.3% | 0.0% | 100.0% |
-| **3. `ChemLit-Kinetics-Miner` (Full)** | **97.5%** | **97.5%** | **97.5%** | **2.5%** | **100.0% (18/18)** | **100.0%** | **100.0%** | **100.0%** |
+- **48 constructed diagnostic excerpts** (`data/benchmark_corpus.json`, 80 target records and 18 injected traps across six chemical classes). Half of the tables omit inline SMILES and list compound names only.
+- **16 out-of-lexicon published-kinetics excerpts** (`data/published_literature_benchmark.json`, 34 rate constants and 6 traps compiled from von Gunten 2003, Buxton et al. 1988, Neta et al. 1988, Huber et al. 2003, Dodd et al. 2006, Real et al. 2009, and Lee & von Gunten 2010), with zero `InChIKey` overlap against the internal 44-compound lexicon and inline SMILES included in the source excerpts.
 
-Within the constructed fixtures, a target counts when an accepted record matches its answer key. An injected trap meets its endpoint when absent from accepted records, including when never proposed. The unit/exponent and speciation columns combine the relevant target and trap cases. The final column checks quote offsets and the presence of a 27-character InChIKey.
+### 2.1 Four-stage ablation and zero-lexicon sensitivity on the 48 constructed excerpts
 
-### Multi-family live-LLM verification & out-of-lexicon generalization
+| Model family | 1. Raw LLM F1 (traps blocked) | 2. + RDKit gate F1 (traps blocked) | 3. + Physics auditor F1, no parser fallback | 4. Hybrid miner F1 (traps absent) | Stage 3 with `strict_zero_registry=True` |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `deepseek-flash` | 78.3% (0/18) | 81.4% (7/18) | 93.2% (17/18) | 93.8% (18/18) | 61.2% (37 TP, 4 FP, 43 FN) |
+| `qwen3.8-flash` | 84.4% (0/17) | 87.9% (7/17) | 98.2% (16/17) | 98.8% (18/18) | 63.9% (39 TP, 3 FP, 41 FN) |
+| `glm-5.3-flash` | 84.6% (0/16) | 89.0% (7/16) | 95.1% (15/16) | 95.7% (18/18) | 61.8% (38 TP, 5 FP, 42 FN) |
 
-To prevent deterministic table-parser fallback from masking LLM extraction quality, `scripts/run_live_llm_evaluation.py` evaluates **four strictly separated stages** across **three independent LLM families** (`deepseek-flash`, `qwen3.8-flash`, `glm-5.3-flash`) over **all 48/48 constructed excerpts** (`80` target records, `18` traps) and **all 16/16 out-of-lexicon published-kinetics excerpts** (`34` published rate constants from von Gunten 2003, Buxton et al. 1988, Neta et al. 1988, Huber et al. 2003, Dodd et al. 2006, Real et al. 2009, Lee & von Gunten 2010, with **0% overlap with `REFERENCE_COMPOUNDS`** and `strict_zero_registry=True`):
+Across all six pre-specified excerpt-paired contrasts (two-sided Wilcoxon signed-rank tests on per-excerpt error counts with Holm adjustment across the six tests; 10,000-resample paired cluster bootstrap for F1 differences), adding the physics auditor without parser fallback improved F1 over both raw LLM outputs (+10.6 to +14.9 percentage points, Holm-adjusted $`p \le 9.0 \times 10^{-5}`$) and the RDKit-only gate (+6.2 to +11.8 percentage points, Holm-adjusted $`p \le 0.0020`$), while rejecting **zero valid target records** across all three models (`results/live_llm_miner_benchmark.json`).
 
-- **Stage 1 (`raw_llm`)**: Unfiltered JSON records emitted by the single-pass LLM (`0` truncated responses across all `192` calls).
-- **Stage 2 (`llm_rdkit`)**: Pure LLM records filtered solely by the RDKit valence/sanitization/InChIKey gate (**no deterministic parser fallback**).
-- **Stage 3 (`llm_pure_auditor`)**: Pure LLM records audited by RDKit + the ChemLit Domain-Physics Auditor (unit conversion, $`\log_{10} k`$ parity, Smoluchowski bound, Henderson–Hasselbalch speciation, and prose cross-check — **zero deterministic parser candidate injection**).
-- **Stage 4 (`llm_hybrid_miner`)**: Hybrid reconciliation combining LLM extraction with the deterministic table/footnote/prose parser and Physics Auditor.
+The rightmost column isolates a structural limitation: when the internal 44-compound reference lexicon is disabled (`strict_zero_registry=True`) on excerpts that omit inline SMILES, recall drops from 93.8–100.0% to 46.2–48.8% (F1 61.2–63.9% for LLMs and 62.7% for the deterministic parser), because common pollutant names without inline structures require an external name-to-structure resolver (e.g., OPSIN or PubChem) to establish exact `InChIKey` identity.
 
-#### Table A. 48-excerpt diagnostic suite (`48/48` paired excerpts per model, `80` targets, `18` traps)
+![Multi-family stages, zero-lexicon holdout, and paired bootstrap contrasts](assets/live_llm_and_unseen_holdout.png)
 
-| Model family | Valid JSON (`stop_reason=end_turn`) | 1. Raw LLM F1 (Traps blocked) | 2. Pure LLM + RDKit F1 (Traps blocked) | 3. Pure LLM + Physics Auditor F1 [No Parser Fallback] (Traps blocked) | 4. Hybrid Miner F1 (Traps absent) |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| `deepseek-flash` | 48/48 | 78.3% (0/18) | 81.4% (7/18) | **93.2%** (17/18) | **93.8%** (18/18) |
-| `qwen3.8-flash` | 48/48 | 84.4% (0/17) | 87.9% (7/17) | **98.2%** (16/17) | **98.8%** (18/18) |
-| `glm-5.3-flash` | 48/48 | 84.6% (0/16) | 89.0% (7/16) | **95.1%** (15/16) | **95.7%** (18/18) |
+### 2.2 Out-of-lexicon holdout with inline SMILES (`strict_zero_registry=True`, 16 excerpts)
 
-Disabling the 44-compound internal lexicon (`strict_zero_registry=True`) on the 48-excerpt fixture—where half of the tables omit inline SMILES and rely on common/abbreviated names—preserves **97.4% precision** (`37 TP / 1 FP`, `17/18` traps absent) while lowering deterministic recall from `97.5%` to `46.2%` (`F1 = 62.7%`), motivating explicit structure resolution on out-of-lexicon literature.
+| Pipeline (`strict_zero_registry=True`) | Precision | Recall | F1 | Traps blocked / absent |
+| :--- | ---: | ---: | ---: | ---: |
+| Deterministic baseline (no audit) | 67.5% | 79.4% | 73.0% | 0/6 |
+| Deterministic + RDKit gate | 81.6% | 91.2% | 86.1% | 2/6 |
+| Deterministic full auditor | 100.0% | 94.1% | 97.0% | 6/6 |
+| Pure LLM raw (`deepseek` / `qwen` / `glm`) | 85.0% | 100.0% | 91.9% | 0/6 |
+| Pure LLM + RDKit gate (no parser fallback) | 89.5% | 100.0% | 94.4% | 2/6 |
+| Pure LLM + RDKit + physics auditor (no fallback) | 100.0% | 100.0% | 100.0% | 6/6 |
 
-#### Table B. 16-excerpt out-of-lexicon published-kinetics holdout (`0%` registry overlap, `strict_zero_registry=True`, `34` targets, `6` traps)
-
-| Pipeline / Model (`strict_zero_registry=True`) | Precision | Recall | F1 Score | Traps blocked / absent |
-| :--- | :---: | :---: | :---: | :---: |
-| Deterministic Baseline (No Audit) | 67.5% | 79.4% | 73.0% | 0/6 |
-| Deterministic + RDKit Structure Gate | 81.6% | 91.2% | 86.1% | 2/6 |
-| Deterministic `ChemLit-Kinetics-Miner` (Full) | **100.0%** | 94.1% | **97.0%** | **6/6** |
-| Pure Live LLM (`deepseek-flash` / `qwen3.8-flash` / `glm-5.3-flash`) — Raw | 85.0% | 100.0% | 91.9% | 0/6 |
-| Pure Live LLM + RDKit Gate (No Parser Fallback) | 89.5% | 100.0% | 94.4% | 2/6 |
-| **Pure Live LLM + RDKit + Physics Auditor (No Parser Fallback)** | **100.0%** | **100.0%** | **100.0%** | **6/6** |
-
-On the out-of-lexicon holdout, pure LLMs parse narrative prose and LaTeX `\times` rate constants that the deterministic regex parser misses (`Recall = 100.0%` vs. `94.1%`), while the zero-registry Physics Auditor blocks all `6/6` valence, millimolar/per-minute unit, Smoluchowski diffusion, $`\log_{10} k`$, and speciation traps (`85.0% -> 100.0%` precision across all three LLM families). Full scanned PDFs with multi-page layout noise and external PubChem/OPSIN name-to-structure lookup remain open extensions.
-
-Reproduce all offline scores with `python scripts/run_live_llm_evaluation.py --cached-only` (`192` cached `/v1/messages` responses across `3` model families × `64` excerpts).
-
-[Offline scores & zero-registry ablations](results/live_llm_miner_benchmark.json) · [Constructed 48-excerpt corpus](data/benchmark_corpus.json) · [Out-of-lexicon 16-excerpt holdout](data/published_literature_benchmark.json)
-
-### 0. Multi-Family Live-LLM Verification & Out-of-Lexicon Generalization
-![Multi-Family Live-LLM Verification and Unseen Holdout](assets/live_llm_and_unseen_holdout.png)
-
-### 1. Progressive Pipeline Ablation
-![Progressive Pipeline Ablation](assets/pipeline_ablation_f1_hallucination.png)
-
-### 2. Unit and logarithmic consistency in constructed excerpts
-![Unit and pH Consistency Audit](assets/unit_and_pH_consistency_audit.png)
-
-The parity plot uses the 87 of 98 candidate traces with a positive standardized rate and a reported log value. Both coordinates come from the constructed excerpt and its parse.
-
-### 3. Henderson–Hasselbalch Speciation Physics Verification
-![Speciation Physics Verification](assets/speciation_physics_verification.png)
-
-The plotted curves use the parameters in the figure script. Markers illustrate constructed examples, including contradictions and swaps.
-
-### 4. Annotated cases and expected outputs across chemical families
-![Provenance Error Taxonomy](assets/provenance_error_taxonomy.png)
+When inline SMILES are present in the excerpt text, all three language models extract narrative prose and LaTeX `\times` expressions missed by deterministic regular expressions (34/34 vs. 32/34 targets), and the zero-lexicon physics auditor removes all six structural, unit, diffusion, and speciation traps. Direct extraction from multi-page scanned PDFs and external chemical-name resolution are not covered by these excerpts.
 
 ---
 
-## Model Context Protocol (MCP) Integration
+## 3. Deterministic diagnostics on the 48 constructed fixtures
 
-`chemlit_miner/mcp_server.py` implements a zero-external-framework **MCP JSON-RPC 2.0 stdio server** exposing three structured tools:
-- `extract_kinetics_records`: End-to-end dual-agent extraction, RDKit canonicalization, physics verification, and `[char_start:char_end]` provenance binding.
-- `validate_smiles_and_units`: Standalone RDKit sanitization + rate unit conversion + $`\log_{10} k`$ & Smoluchowski diffusion limit audit.
-- `verify_speciation_kinetics`: Standalone monoprotic/diprotic Henderson–Hasselbalch $`k_{\text{app}}(\text{pH})`$ consistency & $`\text{pH}\leftrightarrow\text{p}K_a`$ swap checker.
+![Deterministic ablation with and without internal lexicon](assets/pipeline_ablation_f1_hallucination.png)
 
-Mount directly into **Claude Code**, **Codex**, **Cursor**, or **`OmniHarness`** (`mcpServers` configuration):
+![Logarithmic rate parity and candidate disposition](assets/unit_and_pH_consistency_audit.png)
 
-```json
-{
-  "mcpServers": {
-    "chemlit-kinetics-miner": {
-      "command": "python",
-      "args": ["-m", "chemlit_miner", "mcp"],
-      "cwd": "/path/to/ChemLit-Kinetics-Miner"
-    }
-  }
-}
-```
+![Monoprotic and diprotic speciation checks](assets/speciation_physics_verification.png)
+
+![Constructed failure modes by chemical class and stage](assets/provenance_error_taxonomy.png)
 
 ---
 
-## Installation & Quickstart
+## 4. Command-line, MCP server, and reproducibility
 
-### Installation
+`chemlit_miner` provides a CLI (`extract`, `validate`, `speciation`, `mcp`) and a stdio JSON-RPC 2.0 Model Context Protocol server (`chemlit_miner/mcp_server.py`).
 
 ```bash
 pip install -e ".[dev]"
-```
+pytest -q
 
-### Command-Line Interface (`chemlit-miner`)
+# Replay cached multi-family LLM evaluations and paired statistical tests offline
+python scripts/run_live_llm_evaluation.py --cached-only
 
-```bash
-# 1. Extract & cross-verify kinetics records from a Markdown/LaTeX paper excerpt
-python -m chemlit_miner extract --input paper_excerpt.md --doc-id "EST_2007_TCS" --mode full
-
-# 2. Validate a SMILES structure, millimolar unit conversion, and log10(k) parity
-python -m chemlit_miner validate --compound "Sulfamethazine" --k-value 620 --units "mM^-1 s^-1" --log-k 5.79
-
-# 3. Verify Henderson-Hasselbalch speciation kinetics for Triclosan at pH 7.0
-python -m chemlit_miner speciation --ph 7.0 --pka 7.90 --k-ha 13.0 --k-a-minus 3.8e7 --reported-k-app 4.25e6
-```
-
-### Python API
-
-```python
-from chemlit_miner import CrossVerificationEngine
-
-excerpt = """
-Ozonation in 10 mM phosphate buffer at pH = 7.0 and T = 298 K.
-| Compound | SMILES | Oxidant | k_app (M^-1 s^-1) | log k | pH | pKa | k_HA (M^-1 s^-1) | k_A- (M^-1 s^-1) |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Triclosan | Oc1cc(Cl)ccc1Oc1ccc(Cl)cc1Cl | O3 | 4.25 × 10^6 | 6.63 | 7.90 | 7.00 | 13 | 3.8 × 10^7 |
-At pH 7.0, Triclosan (pKa = 7.90) reacted rapidly with ozone with k_O3 = 4.25 × 10^6 M^-1 s^-1.
-"""
-
-engine = CrossVerificationEngine(mode="full")
-result = engine.run(excerpt, doc_id="SUAREZ_2007")
-rec = result.accepted_records[0]
-
-print(rec.compound_name, rec.inchikey, rec.standardized_k, rec.ph, rec.audit_report.status)
-# -> Triclosan XEFQLINVKFYRCS-UHFFFAOYSA-N 4250000.0 7.0 AUTO_REPAIRED
-```
-
-### Reproducing Benchmark Metrics, Figures & Tests
-
-```bash
-# Run full unit & integration test suite
-pytest -v
-
-# Rebuild gold benchmark corpus, run 3-stage pipeline ablation, and render 300 DPI figures
-python scripts/build_benchmark_corpus.py
+# Rebuild deterministic fixture scores and regenerate all five 600-DPI figures
 python scripts/run_evaluation.py
 python scripts/generate_figures.py
 ```
 
----
-
-## Repository Structure
-
-```text
-ChemLit-Kinetics-Miner/
-├── chemlit_miner/
-│   ├── __init__.py          # Public API exports
-│   ├── __main__.py          # `python -m chemlit_miner` entrypoint
-│   ├── schema.py            # Typed Pydantic v2 models (ReactionKineticsRecord, EvidenceSpan, ChemAuditReport)
-│   ├── parser.py            # Markdown/LaTeX/OCR scientific table, footnote & prose parser
-│   ├── chem_validator.py    # RDKit structure gate, unit normalizer, Smoluchowski & speciation physics
-│   ├── cross_verifier.py    # Dual-Agent (Extractor x Domain-Physics Auditor) engine + optional LLM client
-│   ├── mcp_server.py        # Standard MCP JSON-RPC 2.0 stdio server & tool registry
-│   └── cli.py               # Command-line interface (`extract`, `validate`, `speciation`, `mcp`)
-├── data/
-│   └── benchmark_corpus.json # 48 constructed literature-style excerpts (80 gold records + 18 failure traps)
-├── scripts/
-│   ├── build_benchmark_corpus.py
-│   ├── run_evaluation.py    # Computes real ablation metrics -> results/
-│   └── generate_figures.py  # Generates 4 publication-grade 300 DPI figures -> assets/
-├── results/
-│   ├── miner_benchmark.json # Full pipeline metrics & candidate parity audit trace
-│   └── error_breakdown.csv  # Caught failure taxonomy across 6 chemical families
-├── assets/                  # 300 DPI benchmark & domain-physics diagnostic figures
-├── tests/
-│   └── test_miner.py        # Unit and integration tests
-├── pyproject.toml
-├── requirements.txt
-└── LICENSE
-```
-
 ## License
 
-Released under the [MIT License](LICENSE).
+MIT License (`LICENSE`).

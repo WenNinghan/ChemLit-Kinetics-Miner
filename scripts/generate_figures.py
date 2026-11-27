@@ -1,22 +1,13 @@
-"""Generate 4 Top-Journal / CCF-A Camera-Ready Figures (300 DPI) for ChemLit-Kinetics-Miner.
-
-Reads real evaluation artifacts from `results/miner_benchmark.json` and
-`results/error_breakdown.csv` (zero fabricated numbers) and renders:
-  1. `assets/pipeline_ablation_f1_hallucination.png`
-  2. `assets/unit_and_pH_consistency_audit.png`
-  3. `assets/speciation_physics_verification.png`
-  4. `assets/provenance_error_taxonomy.png`
-"""
+"""Render print-native WRM-style figures (600 DPI, 194 mm width) for ChemLit-Kinetics-Miner."""
 
 from __future__ import annotations
 
 import csv
 import json
 import math
-import sys
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Dict, List
+import sys
 
 import matplotlib
 matplotlib.use("Agg")
@@ -27,1184 +18,379 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from chemlit_miner.chem_validator import SMOLUCHOWSKI_AQUEOUS_LIMIT, verify_speciation_physics
-
-# High-contrast academic journal palette (ES&T / Water Research / Nature / IEEE)
-JOURNAL_PALETTE = {
-    "navy": "#1B4F72",
-    "emerald": "#0B6E4F",
-    "crimson": "#B03A2E",
-    "ochre": "#C55A11",
-    "plum": "#5B2C6F",
-    "slate": "#5D6D7E",
-    "steel": "#2874A6",
-    "teal": "#117864",
-    "amber": "#B9770E",
-    "burgundy": "#7B241C",
-    "charcoal": "#2C3E50",
-}
+from chemlit_miner import editorial_style as es
+from chemlit_miner.chem_validator import SMOLUCHOWSKI_AQUEOUS_LIMIT
 
 
-def configure_style() -> None:
-    """Configure CCF-A / Top-Journal (ES&T / Water Research / IEEE) rcParams."""
-    plt.rcParams.update({
-        "font.family": "serif",
-        "font.serif": ["Times New Roman", "STIXGeneral", "DejaVu Serif"],
-        "font.weight": "bold",
-        "mathtext.fontset": "stix",
-        "font.size": 10.5,
-        "axes.titlesize": 12.0,
-        "axes.titleweight": "bold",
-        "axes.labelsize": 11.0,
-        "axes.labelweight": "bold",
-        "xtick.labelsize": 9.6,
-        "ytick.labelsize": 9.6,
-        "legend.fontsize": 9.0,
-        "axes.facecolor": "#FFFFFF",
-        "figure.facecolor": "#FFFFFF",
-        "savefig.facecolor": "#FFFFFF",
-        "axes.edgecolor": "#111111",
-        "axes.linewidth": 1.30,
-        "axes.spines.top": True,
-        "axes.spines.right": True,
-        "axes.spines.bottom": True,
-        "axes.spines.left": True,
-        "axes.grid": True,
-        "grid.linestyle": ":",
-        "grid.linewidth": 0.7,
-        "grid.alpha": 0.35,
-        "grid.color": "#94A3B8",
-        "legend.fancybox": False,
-        "legend.edgecolor": "#111111",
-        "legend.framealpha": 0.96,
-    })
+def build_live_llm_and_holdout_figure(live: dict, out_path: Path) -> None:
+    """3-panel WRM figure: (a) 48-excerpt stages + zero-registry limit, (b) 16-excerpt holdout, (c) paired CIs."""
+    es.apply_editorial_rc()
+    fig = plt.figure(figsize=(194.0 * es.MM, 146.0 * es.MM))
 
+    ax_a = fig.add_axes([0.145, 0.555, 0.325, 0.305])
+    ax_b = fig.add_axes([0.655, 0.555, 0.315, 0.330])
+    ax_c = fig.add_axes([0.315, 0.085, 0.655, 0.350])
 
-def _style_axis_ticks_and_grid(ax: plt.Axes, kind: str = "continuous") -> None:
-    """Apply journal spine, inward/outward tick, and subtle dotted grid rules."""
-    for spine in ax.spines.values():
-        spine.set_visible(True)
-        spine.set_edgecolor("#111111")
-        spine.set_linewidth(1.30)
+    # --- (a) 48-excerpt live LLM stages & zero-registry name-only drop ---
+    es.style_panel_horizontal(ax_a)
+    es.add_panel_header(ax_a, "a", "48-excerpt F1 by stage (%)", x_title=0.14, y=1.24)
 
-    if kind == "continuous":
-        ax.tick_params(
-            axis="both",
-            which="major",
-            direction="in",
-            top=True,
-            right=True,
-            bottom=True,
-            left=True,
-            length=4.5,
-            width=1.2,
-            colors="#111111",
-        )
-        ax.tick_params(
-            axis="both",
-            which="minor",
-            direction="in",
-            top=True,
-            right=True,
-            bottom=True,
-            left=True,
-            length=2.6,
-            width=0.9,
-            colors="#111111",
-        )
-        ax.grid(True, which="major", linestyle=":", linewidth=0.7, alpha=0.35, color="#94A3B8")
-        ax.set_axisbelow(True)
-    elif kind == "categorical_vbar":
-        ax.tick_params(
-            axis="y",
-            which="major",
-            direction="in",
-            left=True,
-            right=True,
-            length=4.5,
-            width=1.2,
-            colors="#111111",
-        )
-        ax.tick_params(
-            axis="x",
-            which="major",
-            direction="out",
-            bottom=True,
-            top=False,
-            length=4.2,
-            width=1.2,
-            colors="#111111",
-        )
-        ax.grid(True, axis="y", linestyle=":", linewidth=0.7, alpha=0.35, color="#94A3B8")
-        ax.set_axisbelow(True)
-    elif kind == "categorical_hbar":
-        ax.tick_params(
-            axis="x",
-            which="major",
-            direction="in",
-            bottom=True,
-            top=True,
-            length=4.5,
-            width=1.2,
-            colors="#111111",
-        )
-        ax.tick_params(
-            axis="y",
-            which="major",
-            direction="out",
-            left=True,
-            right=False,
-            length=4.2,
-            width=1.2,
-            colors="#111111",
-        )
-        ax.grid(True, axis="x", linestyle=":", linewidth=0.7, alpha=0.35, color="#94A3B8")
-        ax.set_axisbelow(True)
-    elif kind == "heatmap":
-        ax.tick_params(
-            axis="x",
-            which="major",
-            direction="out",
-            bottom=True,
-            top=False,
-            length=4.0,
-            width=1.2,
-            colors="#111111",
-        )
-        ax.tick_params(
-            axis="y",
-            which="major",
-            direction="out",
-            left=True,
-            right=False,
-            length=4.0,
-            width=1.2,
-            colors="#111111",
-        )
-        ax.grid(False)
+    models_order = [("qwen3.8-flash", "Qwen3.8"), ("glm-5.3-flash", "GLM-5.3"), ("deepseek-flash", "DeepSeek")]
+    m_std = {m["model"]: m["stages"] for m in live["models"]}
+    m_zreg = {m["model"]: m["stages"] for m in live["models_48_strict_zero_registry"]}
 
+    yi = np.arange(len(models_order))
+    h = 0.20
+    for idx in range(len(models_order)):
+        if idx % 2 == 1:
+            ax_a.axhspan(idx - 0.44, idx + 0.44, color=es.ROW_STRIPE, zorder=0)
 
-def _finalize_journal_figure(fig: plt.Figure) -> None:
-    """Explicitly enforce bold Times New Roman & crisp frames on all axes, colorbars, and legends."""
-    fig.canvas.draw()
+    raw_v = [m_std[k]["raw_llm"]["f1"] * 100.0 for k, _ in reversed(models_order)]
+    rdk_v = [m_std[k]["llm_rdkit"]["f1"] * 100.0 for k, _ in reversed(models_order)]
+    aud_v = [m_std[k]["llm_pure_auditor"]["f1"] * 100.0 for k, _ in reversed(models_order)]
+    zrg_v = [m_zreg[k]["llm_pure_auditor"]["f1"] * 100.0 for k, _ in reversed(models_order)]
 
-    for txt in fig.texts:
-        txt.set_fontfamily("Times New Roman")
-        txt.set_fontweight("bold")
+    ax_a.barh(yi + 1.5 * h, aud_v, height=h, color=es.C_BURGUNDY, label="Auditor")
+    ax_a.barh(yi + 0.5 * h, rdk_v, height=h, color=es.C_BLUE, label="+ RDKit")
+    ax_a.barh(yi - 0.5 * h, raw_v, height=h, color=es.C_SLATE, label="Raw")
+    ax_a.barh(yi - 1.5 * h, zrg_v, height=h, color=es.C_BRONZE, label="No lexicon")
 
-    for ax in fig.axes:
-        for spine in ax.spines.values():
-            spine.set_visible(True)
-            spine.set_edgecolor("#111111")
-            if spine.get_linewidth() < 1.1:
-                spine.set_linewidth(1.15)
+    ax_a.set_yticks(yi)
+    ax_a.set_yticklabels([lbl for _, lbl in reversed(models_order)], fontsize=9.2)
+    ax_a.set_xlim(0, 108)
+    ax_a.set_ylim(-0.55, len(models_order) - 0.45)
+    ax_a.set_xlabel("F1 score (%)")
+    ax_a.legend(loc="lower center", bbox_to_anchor=(0.48, 1.01), ncol=2, fontsize=9.0, columnspacing=0.6, handlelength=1.0)
 
-        ax.title.set_fontfamily("Times New Roman")
-        ax.title.set_fontweight("bold")
-        ax.xaxis.label.set_fontfamily("Times New Roman")
-        ax.xaxis.label.set_fontweight("bold")
-        ax.yaxis.label.set_fontfamily("Times New Roman")
-        ax.yaxis.label.set_fontweight("bold")
+    # --- (b) 16-excerpt published holdout (0% lexicon overlap, inline SMILES) ---
+    es.style_panel_horizontal(ax_b)
+    es.add_panel_header(ax_b, "b", "16-excerpt holdout F1 (%)", x_title=0.14, y=1.045)
 
-        for lbl in ax.get_xticklabels():
-            lbl.set_fontfamily("Times New Roman")
-            lbl.set_fontweight("bold")
-        for lbl in ax.get_yticklabels():
-            lbl.set_fontfamily("Times New Roman")
-            lbl.set_fontweight("bold")
-        for txt in ax.texts:
-            txt.set_fontfamily("Times New Roman")
-            txt.set_fontweight("bold")
-
-        leg = ax.get_legend()
-        if leg is not None:
-            frame = leg.get_frame()
-            frame.set_linewidth(1.1)
-            frame.set_edgecolor("#111111")
-            frame.set_facecolor("#FFFFFF")
-            frame.set_alpha(0.96)
-            for ltxt in leg.get_texts():
-                ltxt.set_fontfamily("Times New Roman")
-                ltxt.set_fontweight("bold")
-
-    for leg in fig.legends:
-        frame = leg.get_frame()
-        frame.set_linewidth(1.1)
-        frame.set_edgecolor("#111111")
-        frame.set_facecolor("#FFFFFF")
-        frame.set_alpha(0.96)
-        for ltxt in leg.get_texts():
-            ltxt.set_fontfamily("Times New Roman")
-            ltxt.set_fontweight("bold")
-
-
-def fig1_pipeline_ablation(bench: Dict[str, Any], assets_dir: Path) -> Path:
-    """Figure 1: Precision, Recall, F1, False-Positive Contamination & Guardrail Catch Rates."""
-    pipelines = bench["pipelines"]
-    short_labels = [
-        "1. Baseline\nSingle-Pass",
-        "2. Extractor +\nRDKit Gate",
-        "3. ChemLit-Miner\n(Full Dual + Physics)",
+    h16_det = live["published_unseen_holdout_16"]["deterministic_modes"]
+    h16_llm = live["published_unseen_holdout_16"]["models"][0]["stages"]
+    rows_b = [
+        ("LLM + Auditor", h16_llm["llm_pure_auditor"]["f1"] * 100.0, es.C_BURGUNDY, True),
+        ("Det. Full", h16_det["full"]["f1"] * 100.0, es.C_TEAL, False),
+        ("LLM + RDKit", h16_llm["llm_rdkit"]["f1"] * 100.0, es.C_BLUE, False),
+        ("LLM Raw", h16_llm["raw_llm"]["f1"] * 100.0, es.C_SLATE, False),
+        ("Det. + RDKit", h16_det["rdkit_gate"]["f1"] * 100.0, es.C_BRONZE, False),
+        ("Det. Baseline", h16_det["baseline"]["f1"] * 100.0, es.C_SLATE, False),
     ]
+    nb = len(rows_b)
+    for idx, (lbl, val, col, is_hero) in enumerate(rows_b):
+        yp = nb - 1 - idx
+        bg = es.HERO_WASH if is_hero else (es.ROW_STRIPE if idx % 2 == 1 else "white")
+        ax_b.axhspan(yp - 0.42, yp + 0.42, color=bg, zorder=0)
+        ax_b.barh([yp], [val], height=0.52, color=col, zorder=3)
+        ax_b.text(val + 1.5, yp, f"{val:.1f}", fontsize=9.0, color=es.INK, va="center")
 
-    precision = [p["precision"] * 100 for p in pipelines]
-    recall = [p["recall"] * 100 for p in pipelines]
-    f1 = [p["f1"] * 100 for p in pipelines]
-    fp_contam = [p["false_positive_contamination_rate"] * 100 for p in pipelines]
+    ax_b.set_yticks(range(nb))
+    ax_b.set_yticklabels([r[0] for r in reversed(rows_b)], fontsize=9.2)
+    ax_b.set_xlim(0, 118)
+    ax_b.set_ylim(-0.55, nb - 0.45)
+    ax_b.set_xlabel("Zero-lexicon F1 (%)")
 
-    traps_absent = [p["hallucination_rejection_rate"] * 100 for p in pipelines]
-    unit_catch = [p["unit_and_exponent_error_catch_rate"] * 100 for p in pipelines]
-    spec_catch = [p["speciation_and_ph_swap_catch_rate"] * 100 for p in pipelines]
+    # --- (c) Excerpt-paired bootstrap 95% CIs & Holm-adjusted Wilcoxon tests ---
+    es.style_panel_horizontal(ax_c)
+    es.add_panel_header(ax_c, "c", "Paired F1 gains on 48 excerpts (95% bootstrap CI; 0 valid targets lost)", x_title=0.06, y=1.04)
 
-    fig, (ax1, ax2) = plt.subplots(
-        1,
-        2,
-        figsize=(16.2, 6.2),
-        gridspec_kw={"width_ratios": [1.22, 1.06]},
-    )
-    fig.subplots_adjust(wspace=0.24)
+    pc_map = {(c["model"], c["contrast"]): c for c in live["paired_stage_contrasts_48"]}
+    c_specs = [
+        ("deepseek-flash", "llm_pure_auditor_vs_raw_llm", "DeepSeek: Auditor vs. Raw", es.C_BURGUNDY, True),
+        ("qwen3.8-flash", "llm_pure_auditor_vs_raw_llm", "Qwen3.8: Auditor vs. Raw", es.C_BURGUNDY, True),
+        ("glm-5.3-flash", "llm_pure_auditor_vs_raw_llm", "GLM-5.3: Auditor vs. Raw", es.C_BURGUNDY, True),
+        ("deepseek-flash", "llm_pure_auditor_vs_llm_rdkit", "DeepSeek: Auditor vs. RDKit", es.C_TEAL, False),
+        ("qwen3.8-flash", "llm_pure_auditor_vs_llm_rdkit", "Qwen3.8: Auditor vs. RDKit", es.C_TEAL, False),
+        ("glm-5.3-flash", "llm_pure_auditor_vs_llm_rdkit", "GLM-5.3: Auditor vs. RDKit", es.C_TEAL, False),
+    ]
+    nc = len(c_specs)
+    for idx, (mk, ck, clbl, col, is_hero) in enumerate(c_specs):
+        yp = nc - 1 - idx
+        rec = pc_map[(mk, ck)]
+        mv = rec["delta_f1_pp_mean"]
+        lo, hi = rec["delta_f1_pp_95ci"]
+        ph = rec["wilcoxon_p_holm"]
+        bg = es.HERO_WASH if is_hero else (es.ROW_STRIPE if idx % 2 == 1 else "white")
+        ax_c.axhspan(yp - 0.44, yp + 0.44, color=bg, zorder=0)
+        ax_c.errorbar([mv], [yp], xerr=[[mv - lo], [hi - mv]], fmt="o", color=col,
+                      markersize=5.2, lw=1.35, capsize=3.0, zorder=4)
+        p_txt = "p < 0.001*" if ph < 0.001 else f"p = {ph:.3f}*"
+        ax_c.text(hi + 0.6, yp, f"+{mv:.1f} pp ({p_txt})", fontsize=9.0, color=es.INK, va="center")
 
-    # Wider group centers prevent adjacent 97.5% / 100% bar labels from colliding
-    x1 = np.arange(len(short_labels)) * 1.32
-    w1 = 0.255
+    ax_c.axvline(0.0, color=es.REF_LINE, ls="--", lw=0.9, zorder=2)
+    ax_c.set_yticks(range(nc))
+    ax_c.set_yticklabels([s[2] for s in reversed(c_specs)], fontsize=9.2)
+    ax_c.set_xlim(-1.5, 29.5)
+    ax_c.set_ylim(-0.55, nc - 0.45)
+    ax_c.set_xlabel("Paired F1 gain (percentage points; *Holm-adjusted Wilcoxon p < 0.01)")
 
-    b1 = ax1.bar(
-        x1 - 1.5 * w1,
-        precision,
-        w1,
-        label="Precision (%)",
-        color=JOURNAL_PALETTE["steel"],
-        edgecolor="#111111",
-        linewidth=0.95,
-        zorder=3,
-    )
-    b2 = ax1.bar(
-        x1 - 0.5 * w1,
-        recall,
-        w1,
-        label="Recall (%)",
-        color=JOURNAL_PALETTE["emerald"],
-        edgecolor="#111111",
-        linewidth=0.95,
-        zorder=3,
-    )
-    b3 = ax1.bar(
-        x1 + 0.5 * w1,
-        f1,
-        w1,
-        label=r"$F_1$ Score (%)",
-        color=JOURNAL_PALETTE["navy"],
-        edgecolor="#111111",
-        linewidth=0.95,
-        zorder=3,
-    )
-    b4 = ax1.bar(
-        x1 + 1.5 * w1,
-        fp_contam,
-        w1,
-        label=r"FP Contamination (%) $\downarrow$",
-        color=JOURNAL_PALETTE["crimson"],
-        alpha=0.90,
-        hatch="//",
-        edgecolor="#111111",
-        linewidth=0.95,
-        zorder=3,
-    )
-
-    for bars, is_err in ((b1, False), (b2, False), (b3, False), (b4, True)):
-        for bar in bars:
-            h = bar.get_height()
-            ax1.text(
-                bar.get_x() + bar.get_width() / 2.0,
-                h + 1.5,
-                f"{h:.1f}%",
-                ha="center",
-                va="bottom",
-                fontsize=8.2,
-                color=JOURNAL_PALETTE["crimson"] if is_err else "#111111",
-            )
-
-    ax1.set_xticks(x1)
-    ax1.set_xticklabels(short_labels)
-    ax1.set_xlim(x1[0] - 0.66, x1[-1] + 0.66)
-    ax1.set_ylim(0, 124)
-    ax1.set_yticks([0, 20, 40, 60, 80, 100])
-    ax1.set_ylabel("Metric Percentage (%)")
-    ax1.set_title("(a) Extraction Accuracy vs. False-Positive Contamination", pad=11)
-    _style_axis_ticks_and_grid(ax1, kind="categorical_vbar")
-    ax1.legend(loc="upper left", ncol=2, frameon=True, fancybox=False)
-
-    # Target records must match the answer key; injected traps must be absent.
-    x2 = np.arange(len(short_labels)) * 1.24
-    w2 = 0.285
-    c1 = ax2.bar(
-        x2 - w2,
-        traps_absent,
-        w2,
-        label="Injected traps absent from accepted output",
-        color=JOURNAL_PALETTE["plum"],
-        edgecolor="#111111",
-        linewidth=0.95,
-        zorder=3,
-    )
-    c2 = ax2.bar(
-        x2,
-        unit_catch,
-        w2,
-        label="Unit / exponent cases with expected output",
-        color=JOURNAL_PALETTE["ochre"],
-        edgecolor="#111111",
-        linewidth=0.95,
-        zorder=3,
-    )
-    c3 = ax2.bar(
-        x2 + w2,
-        spec_catch,
-        w2,
-        label=r"Speciation cases with expected output",
-        color=JOURNAL_PALETTE["emerald"],
-        edgecolor="#111111",
-        linewidth=0.95,
-        zorder=3,
-    )
-
-    for bars in (c1, c2, c3):
-        for bar in bars:
-            h = bar.get_height()
-            ax2.text(
-                bar.get_x() + bar.get_width() / 2.0,
-                h + 1.5,
-                f"{h:.0f}%",
-                ha="center",
-                va="bottom",
-                fontsize=8.4,
-                color="#111111",
-            )
-
-    ax2.set_xticks(x2)
-    ax2.set_xticklabels(short_labels)
-    ax2.set_xlim(x2[0] - 0.60, x2[-1] + 0.60)
-    ax2.set_ylim(0, 125)
-    ax2.set_yticks([0, 20, 40, 60, 80, 100])
-    ax2.set_ylabel("Cases meeting their endpoint (%)")
-    ax2.set_title("(b) Target recovery and trap absence", pad=11)
-    _style_axis_ticks_and_grid(ax2, kind="categorical_vbar")
-    ax2.legend(loc="upper left", frameon=True, fancybox=False)
-
-    fig.suptitle(
-        f"ChemLit-Kinetics-Miner Progressive Pipeline Ablation "
-        f"({bench['num_documents']} Constructed Excerpts, {bench['num_gold_records']} Target Records, "
-        f"{bench['num_injected_traps']} Injected Traps)",
-        fontsize=13.2,
-        y=1.01,
-    )
-
-    fig.text(0.5, -0.015, "A correct target must match the answer key. A trap meets its endpoint when absent from accepted output, including when never proposed.", ha="center", fontsize=10)
-    _finalize_journal_figure(fig)
-    out_path = assets_dir / "pipeline_ablation_f1_hallucination.png"
-    fig.savefig(out_path, dpi=300, bbox_inches="tight", facecolor="#FFFFFF")
-    plt.close(fig)
-    return out_path
+    es.save_editorial_png(fig, out_path)
 
 
-def fig2_unit_and_ph_consistency_audit(bench: Dict[str, Any], assets_dir: Path) -> Path:
-    """Figure 2: Reported log10(k) vs Unit-Normalized log10(k / M^-1 s^-1) Parity & Anomaly Map."""
-    trace = bench["audit_trace"]
+def build_pipeline_ablation_figure(bench: dict, live: dict, out_path: Path) -> None:
+    """2-panel deterministic ablation with and without internal compound lexicon."""
+    es.apply_editorial_rc()
+    fig = plt.figure(figsize=(194.0 * es.MM, 84.0 * es.MM))
+    ax_a = fig.add_axes([0.155, 0.175, 0.340, 0.655])
+    ax_b = fig.add_axes([0.640, 0.175, 0.330, 0.655])
 
-    fig, ax = plt.subplots(figsize=(10.5, 7.9))
+    es.style_panel_horizontal(ax_a)
+    es.add_panel_header(ax_a, "a", "With internal lexicon (48)", x_title=0.13, y=1.135)
 
-    lim_min, lim_max = -1.7, 13.8
-    grid_x = np.linspace(lim_min, lim_max, 300)
-    smol_log = math.log10(SMOLUCHOWSKI_AQUEOUS_LIMIT)  # ~10.40
+    p_map = {p["pipeline_mode"]: p for p in bench["pipelines"]}
+    modes = [("full", "Full auditor"), ("rdkit_gate", "+ RDKit gate"), ("baseline", "Baseline parse")]
+    yi = np.arange(len(modes))
+    h = 0.24
+    for i in range(len(modes)):
+        yp = len(modes) - 1 - i
+        ax_a.axhspan(yp - 0.42, yp + 0.42, color=(es.HERO_WASH if i == 0 else (es.ROW_STRIPE if i == 1 else "white")), zorder=0)
 
-    # Shaded Smoluchowski diffusion-forbidden zone
-    ax.axhspan(
-        smol_log,
-        lim_max,
-        color="#F5B7B1",
-        alpha=0.28,
-        zorder=1,
-        label=r"Smoluchowski Diffusion-Forbidden Zone ($> 2.5 \times 10^{10}\ \mathrm{M^{-1}\,s^{-1}}$)",
-    )
-    ax.axhline(smol_log, color=JOURNAL_PALETTE["crimson"], linestyle="-.", linewidth=1.6, zorder=2)
+    ax_a.barh(yi + h, [p_map[m]["precision"] * 100 for m, _ in reversed(modes)], height=h, color=es.C_TEAL, label="Prec.")
+    ax_a.barh(yi, [p_map[m]["recall"] * 100 for m, _ in reversed(modes)], height=h, color=es.C_BLUE, label="Rec.")
+    ax_a.barh(yi - h, [p_map[m]["f1"] * 100 for m, _ in reversed(modes)], height=h, color=es.C_BURGUNDY, label="F1")
+    ax_a.set_yticks(yi)
+    ax_a.set_yticklabels([lbl for _, lbl in reversed(modes)], fontsize=9.2)
+    ax_a.set_xlim(0, 108)
+    ax_a.set_xlabel("Score (%)")
+    ax_a.legend(loc="lower center", bbox_to_anchor=(0.5, 1.01), ncol=3, fontsize=9.0, columnspacing=0.6, handlelength=1.0)
 
-    # Parity line y = x and +/- 0.15 log-unit tolerance band
-    ax.plot(
-        grid_x,
-        grid_x,
-        color=JOURNAL_PALETTE["navy"],
-        linestyle="-",
-        linewidth=1.7,
-        label=r"Exact Log-Unit Parity ($y = x$)",
-        zorder=2,
-    )
-    ax.fill_between(
-        grid_x,
-        grid_x - 0.15,
-        grid_x + 0.15,
-        color="#94A3B8",
-        alpha=0.24,
-        zorder=1,
-    )
+    # (b) Strict zero-registry ablation on the same 48 excerpts
+    es.style_panel_horizontal(ax_b)
+    es.add_panel_header(ax_b, "b", "No lexicon (strict zero-reg.)", x_title=0.13, y=1.135)
+    z_map = live["deterministic_zero_registry_ablation_48"]["strict_zero_registry"]
+    for i in range(len(modes)):
+        yp = len(modes) - 1 - i
+        ax_b.axhspan(yp - 0.42, yp + 0.42, color=(es.HERO_WASH if i == 0 else (es.ROW_STRIPE if i == 1 else "white")), zorder=0)
 
-    verified_x, verified_y = [], []
-    repaired_raw_x, repaired_raw_y = [], []
-    repaired_fix_x, repaired_fix_y = [], []
-    unit_raw_x, unit_raw_y = [], []
-    unit_fix_x, unit_fix_y = [], []
-    diff_viol_x, diff_viol_y = [], []
-    other_flag_x, other_flag_y = [], []
+    ax_b.barh(yi + h, [z_map[m]["precision"] * 100 for m, _ in reversed(modes)], height=h, color=es.C_TEAL, label="Prec.")
+    ax_b.barh(yi, [z_map[m]["recall"] * 100 for m, _ in reversed(modes)], height=h, color=es.C_BLUE, label="Rec.")
+    ax_b.barh(yi - h, [z_map[m]["f1"] * 100 for m, _ in reversed(modes)], height=h, color=es.C_BURGUNDY, label="F1")
+    ax_b.set_yticks(yi)
+    ax_b.set_yticklabels([lbl for _, lbl in reversed(modes)], fontsize=9.2)
+    ax_b.set_xlim(0, 108)
+    ax_b.set_xlabel("Score (%)")
+    ax_b.legend(loc="lower center", bbox_to_anchor=(0.5, 1.01), ncol=3, fontsize=9.0, columnspacing=0.6, handlelength=1.0)
 
-    for pt in trace:
-        rep_log = pt.get("reported_log10_k")
-        std_k = pt.get("standardized_k")
-        naive_k = pt.get("naive_k")
-        status = pt.get("status")
-        flags = pt.get("error_flags") or []
-        repairs = " ".join(pt.get("repairs_applied") or [])
+    es.save_editorial_png(fig, out_path)
 
-        if rep_log is None or std_k is None or std_k <= 0:
+
+def build_unit_parity_figure(bench: dict, out_path: Path) -> None:
+    """2-panel figure: (a) unit normalization log10 k parity, (b) audit status counts."""
+    es.apply_editorial_rc()
+    fig = plt.figure(figsize=(194.0 * es.MM, 84.0 * es.MM))
+    ax_a = fig.add_axes([0.080, 0.175, 0.390, 0.675])
+    ax_b = fig.add_axes([0.625, 0.175, 0.345, 0.675])
+
+    es.style_panel_tinted(ax_a)
+    es.add_panel_header(ax_a, "a", "Rate-constant log parity (n = 87)", x_title=0.11, y=1.035)
+
+    traces = bench["audit_trace"]
+    xs_v, ys_v, xs_r0, ys_r0, xs_r1, ys_r1, xs_bad, ys_bad = [], [], [], [], [], [], [], []
+    for t in traces:
+        rk = t.get("reported_log10_k")
+        sk = t.get("standardized_k")
+        nk = t.get("naive_k")
+        if rk is None or sk is None or sk <= 0:
             continue
-        std_log = math.log10(std_k)
-        x_val = rep_log
-
-        if status == "FLAGGED_ERROR":
-            if "EXCEEDS_SMOLUCHOWSKI_DIFFUSION_LIMIT" in flags:
-                diff_viol_x.append(x_val)
-                diff_viol_y.append(std_log)
-            else:
-                other_flag_x.append(x_val)
-                other_flag_y.append(std_log)
-        elif status == "AUTO_REPAIRED":
-            naive_log = math.log10(naive_k) if (naive_k and naive_k > 0) else std_log
-            if "Normalized rate units" in repairs or "mM^-1" in repairs:
-                if naive_log >= lim_min:
-                    unit_raw_x.append(x_val)
-                    unit_raw_y.append(naive_log)
-                    ax.annotate(
-                        "",
-                        xy=(x_val, std_log),
-                        xytext=(x_val, naive_log),
-                        arrowprops=dict(
-                            arrowstyle="->",
-                            color=JOURNAL_PALETTE["ochre"],
-                            lw=1.4,
-                            ls="--",
-                            alpha=0.88,
-                        ),
-                        annotation_clip=True,
-                        zorder=4,
-                    )
-                unit_fix_x.append(x_val)
-                unit_fix_y.append(std_log)
-            elif "OCR exponent" in repairs or "OCR_EXPONENT_MISMATCH" in flags:
-                repaired_raw_x.append(x_val)
-                repaired_raw_y.append(naive_log)
-                repaired_fix_x.append(x_val)
-                repaired_fix_y.append(std_log)
-                ax.annotate(
-                    "",
-                    xy=(x_val, std_log),
-                    xytext=(x_val, naive_log),
-                    arrowprops=dict(
-                        arrowstyle="->",
-                        color=JOURNAL_PALETTE["plum"],
-                        lw=1.4,
-                        ls="--",
-                        alpha=0.88,
-                    ),
-                    zorder=4,
-                )
-            else:
-                verified_x.append(x_val)
-                verified_y.append(std_log)
+        l_std = math.log10(sk)
+        st = t["status"]
+        if st == "VERIFIED":
+            xs_v.append(rk)
+            ys_v.append(l_std)
+        elif st == "AUTO_REPAIRED":
+            if nk is not None and nk > 0 and abs(math.log10(nk) - l_std) > 0.15:
+                xs_r0.append(rk)
+                ys_r0.append(math.log10(nk))
+            xs_r1.append(rk)
+            ys_r1.append(l_std)
         else:
-            verified_x.append(x_val)
-            verified_y.append(std_log)
+            xs_bad.append(rk)
+            ys_bad.append(l_std)
 
-    ax.scatter(
-        verified_x,
-        verified_y,
-        s=58,
-        c=JOURNAL_PALETTE["emerald"],
-        edgecolors="#FFFFFF",
-        linewidth=0.75,
-        alpha=0.92,
-        label=rf"Accepted candidates ($n = {len(verified_x)}$)",
-        zorder=5,
-    )
-    ax.scatter(
-        unit_raw_x,
-        unit_raw_y,
-        s=76,
-        marker="s",
-        c="#F5CBA7",
-        edgecolors=JOURNAL_PALETTE["ochre"],
-        linewidth=1.25,
-        label=r"Pre-Audit Unit Trap ($\mathrm{mM^{-1}\,s^{-1}}$, $\mathrm{min^{-1}}$, $\mathrm{cm^3\,molec^{-1}}$)",
-        zorder=6,
-    )
-    ax.scatter(
-        unit_fix_x,
-        unit_fix_y,
-        s=80,
-        marker="D",
-        c=JOURNAL_PALETTE["ochre"],
-        edgecolors="#111111",
-        linewidth=0.85,
-        label="Unit-Normalized Auto-Repaired Record",
-        zorder=6,
-    )
-    ax.scatter(
-        repaired_raw_x,
-        repaired_raw_y,
-        s=78,
-        marker="v",
-        c="#D7BDE2",
-        edgecolors=JOURNAL_PALETTE["plum"],
-        linewidth=1.25,
-        label=r"Pre-Audit OCR Exponent Misread ($10^2\times$–$10^3\times$ Shift)",
-        zorder=6,
-    )
-    ax.scatter(
-        repaired_fix_x,
-        repaired_fix_y,
-        s=82,
-        marker="^",
-        c=JOURNAL_PALETTE["plum"],
-        edgecolors="#111111",
-        linewidth=0.85,
-        label="Dual-Verified OCR Exponent Auto-Repair",
-        zorder=6,
-    )
-    ax.scatter(
-        diff_viol_x,
-        diff_viol_y,
-        s=118,
-        marker="X",
-        c=JOURNAL_PALETTE["crimson"],
-        edgecolors="#111111",
-        linewidth=0.95,
-        label="Rejected Smoluchowski Diffusion Violation",
-        zorder=7,
-    )
-    ax.scatter(
-        other_flag_x,
-        other_flag_y,
-        s=96,
-        marker="P",
-        c=JOURNAL_PALETTE["slate"],
-        edgecolors="#111111",
-        linewidth=0.85,
-        label=r"Rejected Valence / $\log_{10} k$ / Speciation / Temp Trap",
-        zorder=7,
-    )
+    grid_x = np.linspace(-3.0, 12.0, 100)
+    ax_a.plot(grid_x, grid_x, color=es.REF_LINE, ls="--", lw=0.95, zorder=2)
+    ax_a.axhline(math.log10(SMOLUCHOWSKI_AQUEOUS_LIMIT), color=es.C_BURGUNDY, ls=":", lw=1.0, zorder=2)
+    ax_a.text(-2.6, 10.65, "Diffusion ceiling", fontsize=9.0, color=es.C_BURGUNDY)
 
-    # Callout annotations placed in open scatter-free zones with crisp rectangular boxes
-    ax.annotate(
-        "Sulfapyridine ($\\mathrm{SO_4^{\\bullet -}}$)\n"
-        "$k = 6.5 \\times 10^{12}\\ \\mathrm{M^{-1}\\,s^{-1}}$\n"
-        "[Caught Diffusion Violation]",
-        xy=(12.81, 12.81),
-        xytext=(3.2, 11.85),
-        fontsize=8.6,
-        color=JOURNAL_PALETTE["crimson"],
-        bbox=dict(boxstyle="square,pad=0.35", fc="#FFFFFF", ec=JOURNAL_PALETTE["crimson"], lw=1.1, alpha=0.96),
-        arrowprops=dict(arrowstyle="->", color=JOURNAL_PALETTE["crimson"], lw=1.25),
-        zorder=8,
-    )
-    ax.annotate(
-        "Desethylatrazine ($\\mathrm{^{\\bullet}OH}$)\n"
-        "$\\mathrm{cm^3\\,molecule^{-1}\\,s^{-1}} \\rightarrow \\mathrm{M^{-1}\\,s^{-1}}$\n"
-        "($+20.78$ log-unit conversion)",
-        xy=(9.08, 9.08),
-        xytext=(-1.15, 8.75),
-        fontsize=8.5,
-        color=JOURNAL_PALETTE["ochre"],
-        bbox=dict(boxstyle="square,pad=0.35", fc="#FFFFFF", ec=JOURNAL_PALETTE["ochre"], lw=1.1, alpha=0.96),
-        arrowprops=dict(arrowstyle="->", color=JOURNAL_PALETTE["ochre"], lw=1.25),
-        zorder=8,
-    )
-    ax.annotate(
-        "Nitrobenzene ($\\mathrm{O_3}$)\n"
-        "Unrecoverable $\\Delta\\log_{10} k = 4.02$\n"
-        "[Flagged & Rejected]",
-        xy=(0.95, math.log10(9.4e4)),
-        xytext=(-1.15, 6.25),
-        fontsize=8.5,
-        color=JOURNAL_PALETTE["slate"],
-        bbox=dict(boxstyle="square,pad=0.35", fc="#FFFFFF", ec=JOURNAL_PALETTE["slate"], lw=1.1, alpha=0.96),
-        arrowprops=dict(arrowstyle="->", color=JOURNAL_PALETTE["slate"], lw=1.25),
-        zorder=8,
-    )
+    ax_a.scatter(xs_v, ys_v, s=26, color=es.C_TEAL, alpha=0.82, label="Verified", zorder=4)
+    ax_a.scatter(xs_r0, ys_r0, s=30, facecolors="white", edgecolors=es.C_BRONZE, linewidths=1.3, label="Raw unit shift", zorder=5)
+    ax_a.scatter(xs_r1, ys_r1, s=32, color=es.C_BLUE, marker="D", label="Repaired", zorder=6)
+    ax_a.scatter(xs_bad, ys_bad, s=38, color=es.C_BURGUNDY, marker="x", linewidths=1.5, label="Rejected", zorder=7)
 
-    ax.set_xlim(lim_min, lim_max)
-    ax.set_ylim(lim_min, lim_max)
-    ax.set_xlabel(r"Log value in fixture $\log_{10} k\ (\mathrm{M^{-1}\,s^{-1}})$")
-    ax.set_ylabel(r"Candidate / Standardized $\log_{10} k\ (\mathrm{M^{-1}\,s^{-1}})$")
-    ax.set_title("Unit and log consistency on constructed excerpts with a reported log value", pad=12)
-    _style_axis_ticks_and_grid(ax, kind="continuous")
-    ax.legend(loc="lower right", frameon=True, fancybox=False, fontsize=8.4)
+    ax_a.set_xlim(-3.0, 12.2)
+    ax_a.set_ylim(-3.0, 12.5)
+    ax_a.set_xticks([-2, 2, 6, 10])
+    ax_a.set_yticks([-2, 2, 6, 10])
+    ax_a.set_xlabel(r"Reported $\log_{10} k$")
+    ax_a.set_ylabel(r"Standardized $\log_{10} k$ ($\mathrm{M^{-1}s^{-1}}$)")
+    ax_a.legend(loc="lower right", fontsize=9.0, handletextpad=0.3)
 
-    _finalize_journal_figure(fig)
-    out_path = assets_dir / "unit_and_pH_consistency_audit.png"
-    fig.savefig(out_path, dpi=300, bbox_inches="tight", facecolor="#FFFFFF")
-    plt.close(fig)
-    return out_path
-
-
-def fig3_speciation_physics_verification(assets_dir: Path) -> Path:
-    """Figure 3: Henderson-Hasselbalch pH-Dependent Ozonation Kinetics Verification Curves."""
-    ph_grid = np.linspace(1.5, 11.8, 240)
-
-    systems = [
-        {
-            "name": "Phenol",
-            "family": "Phenols",
-            "pka": 9.95,
-            "k_ha": 1.3e3,
-            "k_a_minus": 1.4e9,
-            "color": JOURNAL_PALETTE["navy"],
-            "verified_pts": [(2.0, 1.30e3), (7.0, 1.57e6)],
-        },
-        {
-            "name": "Triclosan",
-            "family": "Phenols",
-            "pka": 7.90,
-            "k_ha": 13.0,
-            "k_a_minus": 3.8e7,
-            "color": JOURNAL_PALETTE["emerald"],
-            "verified_pts": [(7.0, 4.25e6)],
-            "swap_pt": (7.90, 7.00, 4.25e6),
-        },
-        {
-            "name": "Sulfamethoxazole",
-            "family": "Sulfonamides",
-            "pka": 5.70,
-            "k_ha": 4.7e4,
-            "k_a_minus": 5.7e5,
-            "color": JOURNAL_PALETTE["plum"],
-            "verified_pts": [(7.0, 5.45e5)],
-            "swap_pt": (5.70, 7.00, 5.45e5),
-        },
-        {
-            "name": "Trimethylamine",
-            "family": "Amines",
-            "pka": 9.80,
-            "k_ha": 0.05,
-            "k_a_minus": 4.1e6,
-            "color": JOURNAL_PALETTE["ochre"],
-            "verified_pts": [(7.0, 6.49e3), (8.0, 6.40e4)],
-            "swap_pt": (9.80, 8.00, 6.40e4),
-        },
+    # (b) Candidate audit disposition counts across 98 parsed candidates
+    es.style_panel_horizontal(ax_b)
+    es.add_panel_header(ax_b, "b", "Candidate audit outcomes (n = 98)", x_title=0.12, y=1.035)
+    counts = defaultdict(int)
+    for t in traces:
+        counts[t["status"]] += 1
+    disp_rows = [
+        ("Verified clean", counts.get("VERIFIED", 0), es.C_TEAL, False),
+        ("Auto-repaired", counts.get("AUTO_REPAIRED", 0), es.C_BLUE, True),
+        ("Rejected trap", counts.get("REJECTED", 0), es.C_BURGUNDY, True),
     ]
+    nd = len(disp_rows)
+    for i, (lbl, cnt, col, hi_w) in enumerate(disp_rows):
+        yp = nd - 1 - i
+        ax_b.axhspan(yp - 0.40, yp + 0.40, color=(es.HERO_WASH if hi_w else "white"), zorder=0)
+        ax_b.barh([yp], [cnt], height=0.48, color=col, zorder=3)
+        ax_b.text(cnt + 1.5, yp, f"{cnt}", fontsize=9.2, color=es.INK, va="center")
 
-    fig, ax = plt.subplots(figsize=(11.2, 7.1))
+    ax_b.set_yticks(range(nd))
+    ax_b.set_yticklabels([r[0] for r in reversed(disp_rows)], fontsize=9.2)
+    ax_b.set_xlim(0, 72)
+    ax_b.set_ylim(-0.55, nd - 0.45)
+    ax_b.set_xlabel("Candidate records")
 
-    for sys_cfg in systems:
-        curve_log_k = [
-            math.log10(
-                verify_speciation_physics(
-                    ph=float(p),
-                    pka=sys_cfg["pka"],
-                    k_ha=sys_cfg["k_ha"],
-                    k_a_minus=sys_cfg["k_a_minus"],
-                ).predicted_k_app
-            )
-            for p in ph_grid
-        ]
-        ax.plot(
-            ph_grid,
-            curve_log_k,
-            linewidth=2.3,
-            color=sys_cfg["color"],
-            label=rf"{sys_cfg['name']} ($\mathrm{{p}}K_a = {sys_cfg['pka']:.2f}$)",
-            zorder=3,
-        )
-        pka_k = verify_speciation_physics(
-            ph=sys_cfg["pka"],
-            pka=sys_cfg["pka"],
-            k_ha=sys_cfg["k_ha"],
-            k_a_minus=sys_cfg["k_a_minus"],
-        ).predicted_k_app
-        ax.scatter(
-            [sys_cfg["pka"]],
-            [math.log10(pka_k)],
-            s=50,
-            facecolors="#FFFFFF",
-            edgecolors=sys_cfg["color"],
-            linewidth=2.0,
-            zorder=5,
-        )
-
-        for ph_v, k_v in sys_cfg["verified_pts"]:
-            ax.scatter(
-                [ph_v],
-                [math.log10(k_v)],
-                s=86,
-                marker="o",
-                color=sys_cfg["color"],
-                edgecolors="#111111",
-                linewidth=0.95,
-                zorder=6,
-            )
-
-        if "swap_pt" in sys_cfg:
-            wrong_ph, fixed_ph, k_v = sys_cfg["swap_pt"]
-            yk = math.log10(k_v)
-            ax.scatter(
-                [wrong_ph],
-                [yk],
-                s=94,
-                marker="s",
-                color="#F5B7B1",
-                edgecolors=JOURNAL_PALETTE["crimson"],
-                linewidth=1.3,
-                zorder=6,
-            )
-            ax.annotate(
-                "",
-                xy=(fixed_ph, yk),
-                xytext=(wrong_ph, yk),
-                arrowprops=dict(arrowstyle="->", color=JOURNAL_PALETTE["crimson"], lw=1.6, ls="--"),
-                zorder=5,
-            )
-
-    violations = [
-        ("2,4,6-TCP Trap", 6.0, 500.0, 2.07e8),
-        ("Metoprolol Trap", 7.0, 9.5e6, 2.02e3),
-        ("Aniline Trap", 7.0, 1.2e3, 8.96e7),
-    ]
-    for idx, (_, ph_v, rep_k, _) in enumerate(violations):
-        ax.scatter(
-            [ph_v],
-            [math.log10(rep_k)],
-            s=120,
-            marker="X",
-            color=JOURNAL_PALETTE["crimson"],
-            edgecolors="#111111",
-            linewidth=0.95,
-            zorder=7,
-            label=r"Rejected Speciation Violation ($|\Delta\log_{10} k| > 3.5$)" if idx == 0 else None,
-        )
-
-    # Legend proxy markers
-    ax.scatter(
-        [],
-        [],
-        s=82,
-        marker="o",
-        color=JOURNAL_PALETTE["slate"],
-        edgecolors="#111111",
-        linewidth=0.95,
-        label=r"Illustrative fixture value $k_{\mathrm{app}}(\mathrm{pH})$",
-    )
-    ax.scatter(
-        [],
-        [],
-        s=90,
-        marker="s",
-        color="#F5B7B1",
-        edgecolors=JOURNAL_PALETTE["crimson"],
-        linewidth=1.3,
-        label=r"Swapped $\mathrm{pH}\leftrightarrow\mathrm{p}K_a$ Column (Auto-Unswapped)",
-    )
-    ax.scatter(
-        [],
-        [],
-        s=50,
-        facecolors="#FFFFFF",
-        edgecolors=JOURNAL_PALETTE["slate"],
-        linewidth=2.0,
-        label=r"Half-Dissociation Point ($\mathrm{pH} = \mathrm{p}K_a$)",
-    )
-
-    # Equation box in clean upper-left headroom
-    ax.text(
-        1.82,
-        9.40,
-        r"$k_{\mathrm{app}}(\mathrm{pH}) = \alpha_0 k_{\mathrm{HA}} + \alpha_1 k_{\mathrm{A}^-}, \quad "
-        r"\alpha_1 = \frac{1}{1 + 10^{\mathrm{p}K_a - \mathrm{pH}}}$",
-        fontsize=10.6,
-        color="#111111",
-        bbox=dict(boxstyle="square,pad=0.40", fc="#FFFFFF", ec="#111111", lw=1.1, alpha=0.97),
-        zorder=8,
-    )
-
-    # Callout boxes placed strictly in curve-free open regions
-    ax.annotate(
-        "Triclosan $\\mathrm{pH}\\leftrightarrow\\mathrm{p}K_a$ Swap Caught\n"
-        "Reported $\\mathrm{pH} = 7.90 \\rightarrow$ Repaired $\\mathrm{pH} = 7.00$",
-        xy=(7.95, math.log10(4.25e6) + 0.06),
-        xytext=(3.95, 8.15),
-        fontsize=8.5,
-        color=JOURNAL_PALETTE["crimson"],
-        bbox=dict(boxstyle="square,pad=0.34", fc="#FFFFFF", ec=JOURNAL_PALETTE["crimson"], lw=1.1, alpha=0.96),
-        arrowprops=dict(
-            arrowstyle="->",
-            color=JOURNAL_PALETTE["crimson"],
-            lw=1.25,
-            connectionstyle="arc3,rad=-0.12",
-        ),
-        zorder=8,
-    )
-    ax.annotate(
-        "2,4,6-TCP Speciation Violation\n"
-        "Reported $\\log_{10} k = 2.70$ vs. predicted $\\log_{10} k = 8.32$",
-        xy=(6.0, math.log10(500.0)),
-        xytext=(3.55, -0.55),
-        fontsize=8.4,
-        color=JOURNAL_PALETTE["crimson"],
-        bbox=dict(boxstyle="square,pad=0.34", fc="#FFFFFF", ec=JOURNAL_PALETTE["crimson"], lw=1.1, alpha=0.96),
-        arrowprops=dict(arrowstyle="->", color=JOURNAL_PALETTE["crimson"], lw=1.25),
-        zorder=8,
-    )
-
-    ax.set_xlim(1.5, 11.8)
-    ax.set_ylim(-0.95, 10.65)
-    ax.set_xlabel(r"Illustrative aqueous $\mathrm{pH}$")
-    ax.set_ylabel(r"Apparent Ozonation Rate Constant $\log_{10} k_{\mathrm{O_3,app}}\ (\mathrm{M^{-1}\,s^{-1}})$")
-    ax.set_title(
-        "Henderson–Hasselbalch speciation on constructed examples",
-        pad=12,
-    )
-    _style_axis_ticks_and_grid(ax, kind="continuous")
-    ax.legend(loc="lower right", frameon=True, fancybox=False, fontsize=8.2)
-
-    _finalize_journal_figure(fig)
-    out_path = assets_dir / "speciation_physics_verification.png"
-    fig.savefig(out_path, dpi=300, bbox_inches="tight", facecolor="#FFFFFF")
-    plt.close(fig)
-    return out_path
+    es.save_editorial_png(fig, out_path)
 
 
-def fig4_provenance_error_taxonomy(csv_path: Path, assets_dir: Path) -> Path:
-    """Figure 4: Occurrence counts and scored endpoints on constructed excerpts."""
-    rows: List[Dict[str, Any]] = []
-    with csv_path.open("r", encoding="utf-8") as f:
-        reader = csv.DictReader(f)
-        for r in reader:
-            rows.append(r)
+def build_speciation_figure(out_path: Path) -> None:
+    """2-panel Henderson-Hasselbalch speciation curves: (a) monoprotic phenol, (b) diprotic ampholyte."""
+    es.apply_editorial_rc()
+    fig = plt.figure(figsize=(194.0 * es.MM, 84.0 * es.MM))
+    ax_a = fig.add_axes([0.080, 0.175, 0.395, 0.680])
+    ax_b = fig.add_axes([0.575, 0.175, 0.395, 0.680])
 
-    families = ["Phenols", "Sulfonamides", "Beta-blockers", "Triazines", "Olefins", "Amines"]
-    mode_labels = {
-        "INVALID_VALENCE_HALLUCINATION": "Invalid Valence / Broken-Ring SMILES",
-        "UNIT_TRAP_REPAIRABLE": r"Unit Trap ($\mathrm{mM^{-1}\,s^{-1}}$, $\mathrm{M^{-1}\,min^{-1}}$, $\mathrm{cm^3\,molec^{-1}}$)",
-        "OCR_EXPONENT_REPAIRABLE": r"OCR Decade Exponent Shift ($10^2\times$–$10^3\times$)",
-        "PH_PKA_SWAP_REPAIRABLE": r"Transposed $\mathrm{pH} \leftrightarrow \mathrm{p}K_a$ Table Columns",
-        "OCR_GLYPH_BASE10": r"OCR Glyph Confusion ($\mathrm{l0^5}$, $\mathrm{1O^3}$)",
-        "DIFFUSION_LIMIT_VIOLATION": r"Smoluchowski Diffusion Limit ($> 2.5 \times 10^{10}$)",
-        "SPECIATION_VIOLATION": "Henderson–Hasselbalch Speciation Violation",
-        "PSEUDO_FIRST_ORDER_TRAP": r"Pseudo-First-Order Rate Trap ($\mathrm{min^{-1}}$, $\mathrm{s^{-1}}$)",
-        "HYBRID_PROSE_SUPPLEMENT": "Prose-Only Record in Hybrid Excerpt",
-        "NEGATIVE_KELVIN_VIOLATION": r"Negative Kelvin Temp ($-20\ \mathrm{K}$)",
-        "UNRECOVERABLE_LOG_K_MISMATCH": r"Unrecoverable $\log_{10} k$ / Prose Contradiction",
-        "UNRESOLVED_TABLE_PROSE_CONFLICT": r"Unrecoverable $\log_{10} k$ / Prose Contradiction",
-    }
+    phs = np.linspace(3.0, 11.0, 200)
+    # (a) Triclosan ozonation: pKa = 7.90, k_HA = 13, k_A- = 3.8e7
+    es.style_panel_tinted(ax_a)
+    es.add_panel_header(ax_a, "a", r"Monoprotic phenol ($\mathrm{p}K_a = 7.90$)", x_title=0.11, y=1.035)
+    pka = 7.90
+    a1 = 1.0 / (1.0 + 10.0 ** (pka - phs))
+    k_app = (1.0 - a1) * 13.0 + a1 * 3.8e7
+    ax_a.plot(phs, np.log10(k_app), color=es.C_TEAL, lw=2.0, label=r"$k_{\mathrm{app}}(\mathrm{pH})$")
+    ax_a.axvline(pka, color=es.REF_LINE, ls=":", lw=0.9)
 
-    palette = [
-        JOURNAL_PALETTE["crimson"],
-        JOURNAL_PALETTE["navy"],
-        JOURNAL_PALETTE["plum"],
-        JOURNAL_PALETTE["emerald"],
-        JOURNAL_PALETTE["ochre"],
-        JOURNAL_PALETTE["slate"],
-        JOURNAL_PALETTE["steel"],
-        JOURNAL_PALETTE["teal"],
-        JOURNAL_PALETTE["amber"],
-        JOURNAL_PALETTE["burgundy"],
-        JOURNAL_PALETTE["charcoal"],
-    ]
+    # Swapped table point (pH=7.90, log k=6.63) -> repaired (pH=7.00, log k=6.63); incompatible trap (pH=5.0, log k=7.1)
+    ax_a.scatter([7.90], [6.63], s=44, facecolors="white", edgecolors=es.C_BRONZE, linewidths=1.5, zorder=5, label="Swapped pH/pKa")
+    ax_a.scatter([7.00], [6.63], s=46, color=es.C_BLUE, marker="D", zorder=6, label="Unswapped (pH 7.0)")
+    ax_a.annotate("", xy=(7.06, 6.63), xytext=(7.84, 6.63),
+                  arrowprops=dict(arrowstyle="->", color=es.C_BLUE, lw=1.2))
+    ax_a.scatter([5.00], [7.10], s=48, color=es.C_BURGUNDY, marker="x", linewidths=1.6, zorder=6, label="Speciation trap")
 
-    fam_mode_counts: Dict[str, Dict[str, int]] = {fam: defaultdict(int) for fam in families}
-    agg_by_group: Dict[str, List[int]] = defaultdict(lambda: [0, 0, 0, 0])
+    ax_a.set_xlim(3.0, 11.0)
+    ax_a.set_ylim(0.8, 8.5)
+    ax_a.set_xticks([4, 6, 8, 10])
+    ax_a.set_xlabel("Solution pH")
+    ax_a.set_ylabel(r"$\log_{10} k_{\mathrm{app}}$ ($\mathrm{M^{-1}s^{-1}}$)")
+    ax_a.legend(loc="lower right", fontsize=9.0, handletextpad=0.3)
 
+    # (b) Diprotic sulfonamide (Sulfamethoxazole: pKa1=1.6, pKa2=5.7; k0=50, k1=4.2e4, k2=2.6e6)
+    es.style_panel_tinted(ax_b)
+    es.add_panel_header(ax_b, "b", r"Diprotic sulfonamide ($\mathrm{p}K_{a2} = 5.70$)", x_title=0.11, y=1.035)
+    phs2 = np.linspace(1.0, 10.0, 220)
+    h_ion = 10.0 ** (-phs2)
+    ka1, ka2 = 10.0 ** (-1.6), 10.0 ** (-5.7)
+    denom = h_ion ** 2 + ka1 * h_ion + ka1 * ka2
+    al0 = (h_ion ** 2) / denom
+    al1 = (ka1 * h_ion) / denom
+    al2 = (ka1 * ka2) / denom
+    k_dip = al0 * 50.0 + al1 * 4.2e4 + al2 * 2.6e6
+    ax_b.plot(phs2, np.log10(k_dip), color=es.C_TEAL, lw=2.0, label="Diprotic law")
+    ax_b.plot(phs2, np.log10(al0 * 50.0 + 1e-9), color=es.C_SLATE, ls="--", lw=1.2, label=r"$\alpha_0 k_{\mathrm{H_2A^+}}$")
+    ax_b.plot(phs2, np.log10(al1 * 4.2e4 + 1e-9), color=es.C_BLUE, ls="-.", lw=1.3, label=r"$\alpha_1 k_{\mathrm{HA}}$")
+    ax_b.plot(phs2, np.log10(al2 * 2.6e6 + 1e-9), color=es.C_BURGUNDY, ls=":", lw=1.4, label=r"$\alpha_2 k_{\mathrm{A^-}}$")
+
+    ax_b.set_xlim(1.0, 10.0)
+    ax_b.set_ylim(1.2, 7.0)
+    ax_b.set_xticks([2, 4, 6, 8, 10])
+    ax_b.set_xlabel("Solution pH")
+    ax_b.set_ylabel(r"$\log_{10} k_{\mathrm{app}}$ ($\mathrm{M^{-1}s^{-1}}$)")
+    ax_b.legend(loc="upper left", fontsize=9.0, ncol=1, handlelength=1.3)
+
+    es.save_editorial_png(fig, out_path)
+
+
+def build_taxonomy_figure(csv_path: Path, out_path: Path) -> None:
+    """2-panel figure from results/error_breakdown.csv: (a) family x failure heatmap, (b) caught totals."""
+    es.apply_editorial_rc()
+    fig = plt.figure(figsize=(194.0 * es.MM, 88.0 * es.MM))
+    ax_a = fig.add_axes([0.165, 0.195, 0.380, 0.665])
+    ax_b = fig.add_axes([0.665, 0.195, 0.305, 0.665])
+
+    rows = list(csv.DictReader(csv_path.open("r", encoding="utf-8")))
+    fams = ["Phenols", "Sulfonamides", "Beta-blockers", "Amines", "Triazines", "Olefins"]
+    cats = ["Structure", "Units/OCR", "Speciation", "Physics", "Prose"]
+
+    def _map_cat(fm: str) -> str:
+        if "VALENCE" in fm:
+            return "Structure"
+        if "UNIT" in fm or "OCR" in fm or "PSEUDO" in fm or "LOG_K" in fm:
+            return "Units/OCR"
+        if "SPECIATION" in fm or "PH_PKA" in fm:
+            return "Speciation"
+        if "DIFFUSION" in fm or "KELVIN" in fm:
+            return "Physics"
+        return "Prose"
+
+    mat = np.zeros((len(fams), len(cats)), dtype=int)
+    c_base = defaultdict(int)
+    c_rdk = defaultdict(int)
+    c_full = defaultdict(int)
     for r in rows:
-        fam = r["compound_class"]
-        raw_m = r["failure_mode"]
-        pretty = mode_labels.get(raw_m, raw_m)
-        tot = int(r["total_occurrences"])
-        c_b = int(r["caught_baseline"])
-        c_r = int(r["caught_rdkit_gate"])
-        c_f = int(r["caught_full_miner"])
-        if fam in fam_mode_counts:
-            fam_mode_counts[fam][pretty] += tot
-        agg = agg_by_group[pretty]
-        agg[0] += tot
-        agg[1] += c_b
-        agg[2] += c_r
-        agg[3] += c_f
+        fi = fams.index(r["compound_class"])
+        cat = _map_cat(r["failure_mode"])
+        ci = cats.index(cat)
+        n_occ = int(r["total_occurrences"])
+        mat[fi, ci] += n_occ
+        c_base[cat] += int(r["caught_baseline"])
+        c_rdk[cat] += int(r["caught_rdkit_gate"])
+        c_full[cat] += int(r["caught_full_miner"])
 
-    ordered_modes = sorted(agg_by_group.keys(), key=lambda k: agg_by_group[k][0], reverse=True)
+    es.style_panel_clean_heatmap(ax_a)
+    es.add_panel_header(ax_a, "a", "Constructed traps & repairs", x_title=0.13, y=1.04)
+    ax_a.imshow(mat, cmap=es.get_wine_cmap(), vmin=0, vmax=6, aspect="auto")
+    for fi in range(len(fams)):
+        for ci in range(len(cats)):
+            v = int(mat[fi, ci])
+            ax_a.text(ci, fi, str(v), ha="center", va="center", fontsize=9.2,
+                      color=("white" if v >= 4 else es.INK))
+    for k in range(len(fams) + 1):
+        ax_a.axhline(k - 0.5, color="white", lw=1.8)
+    for k in range(len(cats) + 1):
+        ax_a.axvline(k - 0.5, color="white", lw=1.8)
+    ax_a.set_xticks(range(len(cats)))
+    ax_a.set_xticklabels(cats, fontsize=9.0, rotation=22, ha="right")
+    ax_a.set_yticks(range(len(fams)))
+    ax_a.set_yticklabels(fams, fontsize=9.2)
 
-    fig, (ax1, ax2) = plt.subplots(
-        1,
-        2,
-        figsize=(16.4, 6.8),
-        gridspec_kw={"width_ratios": [1.04, 1.06]},
-    )
-    fig.subplots_adjust(wspace=0.78)
+    # (b) Caught counts by stage across the 5 categories
+    es.style_panel_horizontal(ax_b)
+    es.add_panel_header(ax_b, "b", "Caught by stage", x_title=0.15, y=1.135)
+    yi = np.arange(len(cats))
+    h = 0.28
+    for i in range(len(cats)):
+        if i % 2 == 1:
+            ax_b.axhspan(i - 0.42, i + 0.42, color=es.ROW_STRIPE, zorder=0)
+    ax_b.barh(yi + h * 0.5, [c_full[c] for c in reversed(cats)], height=h, color=es.C_BURGUNDY, label="Full")
+    ax_b.barh(yi - h * 0.5, [c_rdk[c] for c in reversed(cats)], height=h, color=es.C_BLUE, label="+ RDKit")
+    ax_b.set_yticks(yi)
+    ax_b.set_yticklabels(list(reversed(cats)), fontsize=9.2)
+    ax_b.set_xlim(0, 22)
+    ax_b.set_xlabel("Cases caught")
+    ax_b.legend(loc="lower center", bbox_to_anchor=(0.5, 1.01), ncol=2, fontsize=9.0, columnspacing=0.7, handlelength=1.0)
 
-    # Panel (a): Stacked Horizontal Bar by Chemical Family
-    y_pos = np.arange(len(families))
-    lefts = np.zeros(len(families))
-    for idx, m_name in enumerate(ordered_modes):
-        vals = np.array([fam_mode_counts[fam].get(m_name, 0) for fam in families], dtype=float)
-        if vals.sum() == 0:
-            continue
-        ax1.barh(
-            y_pos,
-            vals,
-            left=lefts,
-            height=0.56,
-            label=rf"{m_name} ($n = {int(vals.sum())}$)",
-            color=palette[idx % len(palette)],
-            edgecolor="#111111",
-            linewidth=0.85,
-            zorder=3,
-        )
-        lefts += vals
-
-    for i, total_v in enumerate(lefts):
-        ax1.text(
-            total_v + 0.22,
-            y_pos[i],
-            f"{int(total_v)}",
-            va="center",
-            ha="left",
-            fontsize=9.6,
-            color="#111111",
-        )
-
-    ax1.set_yticks(y_pos)
-    ax1.set_yticklabels(families)
-    ax1.invert_yaxis()
-    ax1.set_xlim(0, max(lefts) * 1.18)
-    ax1.set_xlabel("Annotated target records and injected traps")
-    ax1.set_title("(a) Annotated cases in constructed excerpts", pad=11)
-    _style_axis_ticks_and_grid(ax1, kind="categorical_hbar")
-
-    handles, labels = ax1.get_legend_handles_labels()
-    fig.legend(
-        handles,
-        labels,
-        loc="upper center",
-        bbox_to_anchor=(0.5, -0.03),
-        ncol=3,
-        fontsize=8.5,
-        frameon=True,
-        fancybox=False,
-    )
-
-    # Panel (b): Catch / Resolution Rate Heatmap across the 3 Progressive Pipelines
-    heat_modes = ordered_modes
-    mat = np.zeros((len(heat_modes), 3))
-    for i, m_name in enumerate(heat_modes):
-        tot, cb, cr, cf = agg_by_group[m_name]
-        mat[i, 0] = 100.0 * cb / max(1, tot)
-        mat[i, 1] = 100.0 * cr / max(1, tot)
-        mat[i, 2] = 100.0 * cf / max(1, tot)
-
-    im = ax2.imshow(mat, cmap="YlGnBu", aspect="auto", vmin=0.0, vmax=100.0)
-    ax2.set_xticks([0, 1, 2])
-    ax2.set_xticklabels(["1. Baseline", "2. + RDKit Gate", "3. Full Miner"])
-    ax2.set_yticks(np.arange(len(heat_modes)))
-    ax2.set_yticklabels(heat_modes, fontsize=8.6)
-    ax2.set_title("(b) Share meeting the expected output (%)", pad=11)
-    _style_axis_ticks_and_grid(ax2, kind="heatmap")
-
-    # Crisp subtle cell borders inside heatmap
-    ax2.set_xticks(np.arange(-0.5, 3, 1), minor=True)
-    ax2.set_yticks(np.arange(-0.5, len(heat_modes), 1), minor=True)
-    ax2.grid(which="minor", color="#CBD5E1", linestyle="-", linewidth=0.8)
-    ax2.tick_params(which="minor", bottom=False, left=False, top=False, right=False)
-
-    for i in range(len(heat_modes)):
-        for j in range(3):
-            v = mat[i, j]
-            txt_color = "#FFFFFF" if v >= 58.0 else "#111111"
-            ax2.text(
-                j,
-                i,
-                f"{v:.0f}%",
-                ha="center",
-                va="center",
-                color=txt_color,
-                fontsize=8.9,
-            )
-
-    cbar = fig.colorbar(im, ax=ax2, fraction=0.042, pad=0.03)
-    cbar.outline.set_edgecolor("#111111")
-    cbar.outline.set_linewidth(1.15)
-    cbar.ax.tick_params(direction="in", length=3.8, width=1.1, colors="#111111")
-    cbar.set_label("Expected output (%)")
-
-    fig.text(0.5, -0.255, "A correct target must match the answer key. A trap meets its endpoint when absent from accepted output, including when never proposed.", ha="center", fontsize=10)
-    _finalize_journal_figure(fig)
-    out_path = assets_dir / "provenance_error_taxonomy.png"
-    fig.savefig(out_path, dpi=300, bbox_inches="tight", facecolor="#FFFFFF")
-    plt.close(fig)
-    return out_path
-
-
-def fig5_live_llm_and_unseen_holdout(live_bench: Dict[str, Any], assets_dir: Path) -> Path:
-    """Render 3-family live LLM verification & out-of-lexicon zero-registry holdout benchmark."""
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.8, 5.4), gridspec_kw={"width_ratios": [1.18, 1.0]})
-    fig.subplots_adjust(wspace=0.22, top=0.82, bottom=0.19)
-
-    models_48 = live_bench["models"]
-    stage_keys = ["raw_llm", "llm_rdkit", "llm_pure_auditor", "llm_hybrid_miner"]
-    stage_labels = [
-        "1. Raw LLM\n(Unfiltered)",
-        "2. Pure LLM\n+ RDKit Gate",
-        "3. Pure LLM +\nPhysics Auditor",
-        "4. Hybrid Miner\n(LLM + Parser)",
-    ]
-    model_colors = {
-        "deepseek-flash": JOURNAL_PALETTE["navy"],
-        "qwen3.8-flash": JOURNAL_PALETTE["emerald"],
-        "glm-5.3-flash": JOURNAL_PALETTE["ochre"],
-    }
-    x = np.arange(len(stage_keys))
-    width = 0.25
-
-    for idx, m_entry in enumerate(models_48):
-        m_name = m_entry["model"]
-        f1_vals = [100.0 * m_entry["stages"][sk]["f1"] for sk in stage_keys]
-        offset = (idx - 1) * width
-        bars = ax1.bar(
-            x + offset,
-            f1_vals,
-            width=width * 0.92,
-            color=model_colors.get(m_name, JOURNAL_PALETTE["steel"]),
-            edgecolor="#111111",
-            linewidth=1.0,
-            label=m_name,
-            zorder=3,
-        )
-        for b, v in zip(bars, f1_vals):
-            ax1.text(
-                b.get_x() + b.get_width() / 2.0,
-                v + 0.9,
-                f"{v:.1f}",
-                ha="center",
-                va="bottom",
-                fontsize=8.2,
-                color="#111111",
-            )
-
-    ax1.set_xticks(x)
-    ax1.set_xticklabels(stage_labels, fontsize=9.2)
-    ax1.set_ylim(65.0, 106.5)
-    ax1.set_ylabel(r"Extraction $F_1$ Score (%)")
-    ax1.set_title("(a) 48-Excerpt Multi-Family Live-LLM Verification (No Parser Fallback in Stage 3)", pad=10, fontsize=10.8)
-    _style_axis_ticks_and_grid(ax1, kind="categorical_vbar")
-    ax1.legend(loc="upper left", ncol=3, fontsize=8.6)
-
-    # Panel (b): 16-excerpt unseen published-kinetics holdout (strict_zero_registry=True)
-    holdout = live_bench["published_unseen_holdout_16"]
-    det = holdout["deterministic_modes"]
-    # All 3 live LLM families achieve identical Precision/Recall/F1 on the 16-doc holdout; show mean + deterministic
-    llm_m = holdout["models"][0]["stages"]
-    categories = [
-        "Det. Base\n(Zero-Reg)",
-        "Det.+RDKit\n(Zero-Reg)",
-        "Det. Full\n(Zero-Reg)",
-        "Raw LLM\n(3-Fam)",
-        "LLM +\nRDKit",
-        "Pure LLM +\nPhys. Audit",
-    ]
-    f1_b = [
-        100.0 * det["baseline"]["f1"],
-        100.0 * det["rdkit_gate"]["f1"],
-        100.0 * det["full"]["f1"],
-        100.0 * float(np.mean([m["stages"]["raw_llm"]["f1"] for m in holdout["models"]])),
-        100.0 * float(np.mean([m["stages"]["llm_rdkit"]["f1"] for m in holdout["models"]])),
-        100.0 * float(np.mean([m["stages"]["llm_pure_auditor"]["f1"] for m in holdout["models"]])),
-    ]
-    trap_b = [
-        100.0 * det["baseline"]["traps_absent_from_accepted"] / max(1, det["baseline"]["total_traps"]),
-        100.0 * det["rdkit_gate"]["traps_absent_from_accepted"] / max(1, det["rdkit_gate"]["total_traps"]),
-        100.0 * det["full"]["traps_absent_from_accepted"] / max(1, det["full"]["total_traps"]),
-        100.0 * llm_m["raw_llm"]["traps_blocked_by_gate"] / max(1, llm_m["raw_llm"]["total_traps"]),
-        100.0 * llm_m["llm_rdkit"]["traps_blocked_by_gate"] / max(1, llm_m["llm_rdkit"]["total_traps"]),
-        100.0 * llm_m["llm_pure_auditor"]["traps_blocked_by_gate"] / max(1, llm_m["llm_pure_auditor"]["total_traps"]),
-    ]
-
-    xb = np.arange(len(categories))
-    wb = 0.36
-    b_f1 = ax2.bar(
-        xb - wb / 2,
-        f1_b,
-        width=wb * 0.92,
-        color=JOURNAL_PALETTE["navy"],
-        edgecolor="#111111",
-        linewidth=1.0,
-        label=r"$F_1$ Score (%)",
-        zorder=3,
-    )
-    b_tr = ax2.bar(
-        xb + wb / 2,
-        trap_b,
-        width=wb * 0.92,
-        color=JOURNAL_PALETTE["crimson"],
-        hatch="//",
-        edgecolor="#111111",
-        linewidth=1.0,
-        label="Traps Blocked (%)",
-        zorder=3,
-    )
-    for b, v in zip(b_f1, f1_b):
-        ax2.text(b.get_x() + b.get_width() / 2.0, v + 1.1, f"{v:.1f}", ha="center", va="bottom", fontsize=8.0)
-    for b, v in zip(b_tr, trap_b):
-        ax2.text(b.get_x() + b.get_width() / 2.0, v + 1.1, f"{v:.0f}", ha="center", va="bottom", fontsize=8.0, color=JOURNAL_PALETTE["crimson"])
-
-    ax2.set_xticks(xb)
-    ax2.set_xticklabels(categories, fontsize=8.3)
-    ax2.set_ylim(0.0, 113.0)
-    ax2.set_ylabel("Percentage (%)")
-    ax2.set_title("(b) 16-Excerpt Out-of-Lexicon Published Holdout (0% Registry Overlap)", pad=10, fontsize=10.8)
-    _style_axis_ticks_and_grid(ax2, kind="categorical_vbar")
-    ax2.legend(loc="upper left", fontsize=8.8)
-
-    fig.suptitle(
-        "Multi-Family Live-LLM Verification & Zero-Registry Generalization on Unseen Published Kinetics",
-        fontsize=12.6,
-        fontweight="bold",
-        y=0.96,
-    )
-    _finalize_journal_figure(fig)
-    out_path = assets_dir / "live_llm_and_unseen_holdout.png"
-    fig.savefig(out_path, dpi=300, bbox_inches="tight", facecolor="#FFFFFF")
-    plt.close(fig)
-    return out_path
+    es.save_editorial_png(fig, out_path)
 
 
 def main() -> None:
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
+    bench = json.loads((ROOT / "results" / "miner_benchmark.json").read_text(encoding="utf-8"))
+    live = json.loads((ROOT / "results" / "live_llm_miner_benchmark.json").read_text(encoding="utf-8"))
+    csv_path = ROOT / "results" / "error_breakdown.csv"
 
-    configure_style()
-    results_dir = ROOT / "results"
-    assets_dir = ROOT / "assets"
-    assets_dir.mkdir(parents=True, exist_ok=True)
-
-    bench = json.loads((results_dir / "miner_benchmark.json").read_text(encoding="utf-8"))
-    csv_path = results_dir / "error_breakdown.csv"
-
-    f1 = fig1_pipeline_ablation(bench, assets_dir)
-    f2 = fig2_unit_and_ph_consistency_audit(bench, assets_dir)
-    f3 = fig3_speciation_physics_verification(assets_dir)
-    f4 = fig4_provenance_error_taxonomy(csv_path, assets_dir)
-    out_files = [f1, f2, f3, f4]
-
-    live_path = results_dir / "live_llm_miner_benchmark.json"
-    if live_path.exists():
-        live_bench = json.loads(live_path.read_text(encoding="utf-8"))
-        out_files.append(fig5_live_llm_and_unseen_holdout(live_bench, assets_dir))
-
-    for fp in out_files:
-        print(f"Generated figure (300 DPI): {fp} ({fp.stat().st_size // 1024} KB)")
+    build_live_llm_and_holdout_figure(live, ROOT / "assets" / "live_llm_and_unseen_holdout.png")
+    build_pipeline_ablation_figure(bench, live, ROOT / "assets" / "pipeline_ablation_f1_hallucination.png")
+    build_unit_parity_figure(bench, ROOT / "assets" / "unit_and_pH_consistency_audit.png")
+    build_speciation_figure(ROOT / "assets" / "speciation_physics_verification.png")
+    build_taxonomy_figure(csv_path, ROOT / "assets" / "provenance_error_taxonomy.png")
 
 
 if __name__ == "__main__":
