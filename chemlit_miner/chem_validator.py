@@ -350,7 +350,7 @@ REFERENCE_COMPOUNDS: Tuple[ReferenceCompound, ...] = (
     ),
     ReferenceCompound(
         "Diclofenac",
-        "Amines",
+        "Carboxylic acids",
         "O=C(O)Cc1ccccc1Nc1c(Cl)cccc1Cl",
         "15307-86-5",
         4.15,
@@ -385,9 +385,9 @@ REFERENCE_COMPOUNDS: Tuple[ReferenceCompound, ...] = (
         ("ndma",),
     ),
     # Additional benchmark reference probes
-    ReferenceCompound("Nitrobenzene", "Olefins", "O=[N+]([O-])c1ccccc1", "98-95-3", None, None, ("nb",)),
-    ReferenceCompound("Benzoic acid", "Phenols", "O=C(O)c1ccccc1", "65-85-0", 4.20, None, ("benzoate",)),
-    ReferenceCompound("Ibuprofen", "Phenols", "CC(C)Cc1ccc(C(C)C(=O)O)cc1", "15687-27-1", 4.91, None, ("ibp",)),
+    ReferenceCompound("Nitrobenzene", "Aromatics", "O=[N+]([O-])c1ccccc1", "98-95-3", None, None, ("nb",)),
+    ReferenceCompound("Benzoic acid", "Carboxylic acids", "O=C(O)c1ccccc1", "65-85-0", 4.20, None, ("benzoate",)),
+    ReferenceCompound("Ibuprofen", "Carboxylic acids", "CC(C)Cc1ccc(C(C)C(=O)O)cc1", "15687-27-1", 4.91, None, ("ibp",)),
 )
 
 
@@ -420,15 +420,65 @@ def lookup_reference_compound(identifier: Optional[str]) -> Optional[ReferenceCo
     return None
 
 
+MAX_SMILES_LENGTH = 2000
+
+_SMARTS_CARBOXYLIC_ACID = Chem.MolFromSmarts("[CX3](=O)[OX2H1]")
+_SMARTS_PHENOL = Chem.MolFromSmarts("[OX2H1][c]")
+_SMARTS_SULFONAMIDE = Chem.MolFromSmarts("[NX3H1][SX4](=O)(=O)")
+_SMARTS_ALIPHATIC_AMINE = Chem.MolFromSmarts(
+    "[NX3;H2,H1,H0;!$(NC=O);!$(NS=O);!$(N=O);!$([N+]);!$(Nc);!$(N#C)]"
+)
+_SMARTS_PRIMARY_ANILINE = Chem.MolFromSmarts("[NX3H2][c]")
+_SMARTS_BASIC_HETEROCYCLE_N = Chem.MolFromSmarts("[nX2]")
+
+
+def infer_ionizable_profile(smiles: Optional[str]) -> Dict[str, bool]:
+    """Classify acidic and basic ionizable moieties via RDKit SMARTS substructure matching."""
+    profile = {
+        "has_carboxylic_acid": False,
+        "has_phenol": False,
+        "has_sulfonamide": False,
+        "has_aliphatic_amine": False,
+        "has_primary_aniline": False,
+        "has_basic_heterocycle": False,
+    }
+    if not smiles:
+        return profile
+    mol = Chem.MolFromSmiles(smiles)
+    if mol is None:
+        return profile
+    if _SMARTS_CARBOXYLIC_ACID is not None:
+        profile["has_carboxylic_acid"] = mol.HasSubstructMatch(_SMARTS_CARBOXYLIC_ACID)
+    if _SMARTS_PHENOL is not None:
+        profile["has_phenol"] = mol.HasSubstructMatch(_SMARTS_PHENOL)
+    if _SMARTS_SULFONAMIDE is not None:
+        profile["has_sulfonamide"] = mol.HasSubstructMatch(_SMARTS_SULFONAMIDE)
+    if _SMARTS_ALIPHATIC_AMINE is not None:
+        profile["has_aliphatic_amine"] = mol.HasSubstructMatch(_SMARTS_ALIPHATIC_AMINE)
+    if _SMARTS_PRIMARY_ANILINE is not None:
+        profile["has_primary_aniline"] = mol.HasSubstructMatch(_SMARTS_PRIMARY_ANILINE)
+    if _SMARTS_BASIC_HETEROCYCLE_N is not None:
+        profile["has_basic_heterocycle"] = mol.HasSubstructMatch(_SMARTS_BASIC_HETEROCYCLE_N)
+    return profile
+
+
 def _diagnose_smiles_syntax_failure(raw_smiles: str) -> Tuple[str, str]:
     """Classify why Chem.MolFromSmiles(..., sanitize=False) returned None."""
     if raw_smiles.count("(") != raw_smiles.count(")"):
         return ("UNBALANCED_PARENTHESES", f"Unbalanced branch parentheses in SMILES '{raw_smiles}'.")
     if raw_smiles.count("[") != raw_smiles.count("]"):
         return ("UNBALANCED_BRACKETS", f"Unbalanced atom brackets in SMILES '{raw_smiles}'.")
-    # Count single-digit ring closure tokens outside %nn
     cleaned = re.sub(r"\[[^\]]*\]", "", raw_smiles)
-    ring_digits = re.findall(r"(?<!%)\d", cleaned)
+    # Count two-digit %nn ring closure tokens separately before stripping them
+    two_digit_rings = re.findall(r"%\d\d", cleaned)
+    for tok in set(two_digit_rings):
+        if two_digit_rings.count(tok) % 2 != 0:
+            return (
+                "UNCLOSED_RING",
+                f"Broken/unclosed two-digit ring closure index '{tok}' in SMILES '{raw_smiles}'.",
+            )
+    cleaned_single = re.sub(r"%\d\d", "", cleaned)
+    ring_digits = re.findall(r"\d", cleaned_single)
     for d in set(ring_digits):
         if ring_digits.count(d) % 2 != 0:
             return (
@@ -466,6 +516,20 @@ def validate_chemical_structure(
             ref,
         )
 
+    if len(candidate_smiles) > MAX_SMILES_LENGTH:
+        msg = f"SMILES length ({len(candidate_smiles)}) exceeds maximum allowed ({MAX_SMILES_LENGTH})."
+        return (
+            ChemicalValidationResult(
+                input_identifier=compound_name,
+                input_smiles=candidate_smiles[:120],
+                is_valid_structure=False,
+                valence_or_sanitization_error=msg,
+                error_codes=["SMILES_TOO_LONG"],
+                validation_warnings=[msg],
+            ),
+            ref,
+        )
+
     mol = Chem.MolFromSmiles(candidate_smiles, sanitize=False)
     if mol is None:
         err_code, err_msg = _diagnose_smiles_syntax_failure(candidate_smiles)
@@ -477,6 +541,34 @@ def validate_chemical_structure(
                 valence_or_sanitization_error=err_msg,
                 error_codes=[err_code],
                 validation_warnings=[err_msg],
+            ),
+            ref,
+        )
+
+    if mol.GetNumAtoms() == 0:
+        msg = f"Empty molecular graph parsed from SMILES '{candidate_smiles}'."
+        return (
+            ChemicalValidationResult(
+                input_identifier=compound_name,
+                input_smiles=candidate_smiles,
+                is_valid_structure=False,
+                valence_or_sanitization_error=msg,
+                error_codes=["EMPTY_MOLECULE"],
+                validation_warnings=[msg],
+            ),
+            ref,
+        )
+
+    if any(atom.GetAtomicNum() == 0 for atom in mol.GetAtoms()):
+        msg = f"Wildcard/dummy atom (*) is not permitted in concrete molecular SMILES '{candidate_smiles}'."
+        return (
+            ChemicalValidationResult(
+                input_identifier=compound_name,
+                input_smiles=candidate_smiles,
+                is_valid_structure=False,
+                valence_or_sanitization_error=msg,
+                error_codes=["WILDCARD_ATOM_NOT_ALLOWED"],
+                validation_warnings=[msg],
             ),
             ref,
         )
@@ -523,7 +615,21 @@ def validate_chemical_structure(
 
     Chem.AssignStereochemistry(mol, cleanIt=True, force=True)
     canonical_smiles = Chem.MolToSmiles(mol, canonical=True, isomericSmiles=True)
-    inchikey = Chem.MolToInchiKey(mol)
+    inchikey = Chem.MolToInchiKey(mol) or ""
+    if len(inchikey) != 27:
+        msg = f"RDKit failed to generate a standard 27-character InChIKey for '{candidate_smiles}' (got {inchikey!r})."
+        return (
+            ChemicalValidationResult(
+                input_identifier=compound_name,
+                input_smiles=candidate_smiles,
+                canonical_smiles=canonical_smiles,
+                is_valid_structure=False,
+                valence_or_sanitization_error=msg,
+                error_codes=["INVALID_INCHIKEY"],
+                validation_warnings=[msg],
+            ),
+            ref,
+        )
     formula = rdMolDescriptors.CalcMolFormula(mol)
     exact_mw = round(float(Descriptors.ExactMolWt(mol)), 6)
     formal_charge = int(Chem.GetFormalCharge(mol))
@@ -580,15 +686,22 @@ def validate_chemical_structure(
 def normalize_rate_units(raw_k: float, raw_units: str) -> Tuple[float, float, bool, Optional[str]]:
     """Normalize rate constant units to canonical M^-1 s^-1 (L mol^-1 s^-1).
 
+    Preserves SI prefix case sensitivity (e.g., M vs mM vs μM/uM; rejects megamolar MM).
+
     Returns:
         (standardized_k, conversion_factor, is_valid_second_order_unit, warning_or_error_code)
     """
     u = raw_units.strip()
-    # Normalize Unicode superscripts, dots, spaces, and LaTeX formatting
+    # Normalize Unicode superscripts, Unicode minus/dashes, micro sign, dots, spaces, and LaTeX formatting
     sup_map = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻", "0123456789+-")
     u_norm = u.translate(sup_map)
     u_norm = (
-        u_norm.replace("\\cdot", " ")
+        u_norm.replace("\u2212", "-")
+        .replace("\u2013", "-")
+        .replace("\u2014", "-")
+        .replace("\u00b5", "\u03bc")
+        .replace("\\mu", "\u03bc")
+        .replace("\\cdot", " ")
         .replace("\\,", " ")
         .replace("\\;", " ")
         .replace("\\!", "")
@@ -601,13 +714,41 @@ def normalize_rate_units(raw_k: float, raw_units: str) -> Tuple[float, float, bo
     u_norm = re.sub(r"\s+", " ", u_norm).strip()
 
     compact = u_norm.replace(" ", "")
+    # Canonicalize non-prefix tokens (volume/time/mol) while keeping molarity prefix (M / mM / μM / uM / MM) case-sensitive!
+    compact_ci = re.sub(r"(?i)sec", "s", compact)
+    compact_ci = re.sub(r"(?i)min", "min", compact_ci)
+    compact_ci = re.sub(r"(?i)hr", "h", compact_ci)
+    compact_ci = re.sub(r"(?i)molec(?:ule)?", "molecule", compact_ci)
+    compact_ci = re.sub(r"(?i)molc", "molecule", compact_ci)
+    compact_ci = re.sub(r"(?i)mmol", "mmol", compact_ci)
+    compact_ci = re.sub(r"(?i)umol", "umol", compact_ci)
+    compact_ci = re.sub(r"(?i)\u03bcmol", "\u03bcmol", compact_ci)
+    compact_ci = re.sub(r"(?i)(?<![mu\u03bc])mol(?!ec)", "mol", compact_ci)
+    compact_ci = re.sub(r"(?i)dm", "dm", compact_ci)
+    compact_ci = re.sub(r"(?i)cm", "cm", compact_ci)
+    compact_ci = re.sub(r"(?i)(?<![a-zA-Z])l(?![a-zA-Z])", "L", compact_ci)
+    compact_ci = re.sub(r"(?i)(?<=^)l(?=m|u|\u03bc|/)", "L", compact_ci)
+    compact_ci = re.sub(r"(?i)(?<=-1)l(?=s|min|h)", "L", compact_ci)
+    compact_ci = re.sub(r"(?i)(?<![a-zA-Z])s(?=\^?-1|$|\))", "s", compact_ci)
+    compact_ci = re.sub(r"(?i)(?<=-1)s(?=\^?-1|$)", "s", compact_ci)
+    compact_ci = re.sub(r"(?i)(?<![a-zA-Z])h(?=\^?-1|$)", "h", compact_ci)
+    compact_ci = re.sub(r"(?i)(?<=-1)h(?=\^?-1|$)", "h", compact_ci)
+    # Normalize Lmol / molL combinations regardless of L/l case
     compact_lower = compact.lower()
 
-    # Canonical M^-1 s^-1 equivalents
-    if compact_lower in {
-        "m^-1s^-1",
-        "m-1s-1",
-        "1/(ms)",
+    # Reject ambiguous/unphysical megamolar prefix MM explicitly
+    if re.search(r"(?<![A-Za-z])MM(?:\^?-1|-1)", compact):
+        return raw_k, 1.0, False, "UNRECOGNIZED_RATE_UNIT"
+
+    # Canonical M^-1 s^-1 equivalents (case-sensitive M)
+    if compact_ci in {
+        "M^-1s^-1",
+        "M-1s-1",
+        "s^-1M^-1",
+        "s-1M-1",
+        "1/(Ms)",
+        "1/(sM)",
+    } or compact_lower in {
         "lmol^-1s^-1",
         "lmol-1s-1",
         "mol^-1ls^-1",
@@ -615,13 +756,18 @@ def normalize_rate_units(raw_k: float, raw_units: str) -> Tuple[float, float, bo
         "dm^3mol^-1s^-1",
         "dm3mol-1s-1",
         "l/(mols)",
+        "s^-1lmol^-1",
+        "s-1lmol-1",
     }:
         return raw_k * 1.0, 1.0, True, None
 
-    # Millimolar inverse: 1 mM^-1 s^-1 = (10^-3 M)^-1 s^-1 = 10^3 M^-1 s^-1
-    if compact_lower in {
-        "mm^-1s^-1",
-        "mm-1s-1",
+    # Millimolar inverse (case-sensitive mM): 1 mM^-1 s^-1 = (10^-3 M)^-1 s^-1 = 10^3 M^-1 s^-1
+    if compact_ci in {
+        "mM^-1s^-1",
+        "mM-1s-1",
+        "s^-1mM^-1",
+        "s-1mM-1",
+    } or compact_lower in {
         "lmmol^-1s^-1",
         "lmmol-1s-1",
         "mmol^-1ls^-1",
@@ -629,40 +775,66 @@ def normalize_rate_units(raw_k: float, raw_units: str) -> Tuple[float, float, bo
     }:
         return raw_k * 1.0e3, 1.0e3, True, None
 
-    # Micromolar inverse: 1 uM^-1 s^-1 = 10^6 M^-1 s^-1
-    if compact_lower in {
-        "um^-1s^-1",
-        "um-1s-1",
-        "μm^-1s^-1",
-        "μm-1s-1",
+    # Micromolar inverse (case-sensitive μM / uM; U+00B5 already normalized to U+03BC): 1 uM^-1 s^-1 = 10^6 M^-1 s^-1
+    if compact_ci in {
+        "uM^-1s^-1",
+        "uM-1s-1",
+        "\u03bcM^-1s^-1",
+        "\u03bcM-1s-1",
+        "s^-1uM^-1",
+        "s-1uM-1",
+        "s^-1\u03bcM^-1",
+        "s-1\u03bcM-1",
+    } or compact_lower in {
         "lumol^-1s^-1",
-        "lμmol^-1s^-1",
+        "lumol-1s-1",
+        "l\u03bcmol^-1s^-1",
+        "l\u03bcmol-1s-1",
+        "umol^-1ls^-1",
+        "\u03bcmol^-1ls^-1",
     }:
         return raw_k * 1.0e6, 1.0e6, True, None
 
     # Per minute second-order: 1 M^-1 min^-1 = (1/60) M^-1 s^-1
-    if compact_lower in {
-        "m^-1min^-1",
-        "m-1min-1",
+    if compact_ci in {
+        "M^-1min^-1",
+        "M-1min-1",
+        "min^-1M^-1",
+        "min-1M-1",
+    } or compact_lower in {
         "lmol^-1min^-1",
         "lmol-1min-1",
         "mol^-1lmin^-1",
+        "mol-1lmin-1",
     }:
         factor = 1.0 / 60.0
         return raw_k * factor, factor, True, None
 
     # mM^-1 min^-1: 1000 / 60 M^-1 s^-1
-    if compact_lower in {
-        "mm^-1min^-1",
-        "mm-1min-1",
+    if compact_ci in {
+        "mM^-1min^-1",
+        "mM-1min-1",
+        "min^-1mM^-1",
+        "min-1mM-1",
+    } or compact_lower in {
         "lmmol^-1min^-1",
         "lmmol-1min-1",
+        "mmol^-1lmin^-1",
     }:
         factor = 1000.0 / 60.0
         return raw_k * factor, factor, True, None
 
     # Per hour second-order: 1 M^-1 h^-1 = (1/3600) M^-1 s^-1
-    if compact_lower in {"m^-1h^-1", "m-1h-1", "lmol^-1h^-1", "m^-1hr^-1"}:
+    if compact_ci in {
+        "M^-1h^-1",
+        "M-1h-1",
+        "h^-1M^-1",
+        "h-1M-1",
+    } or compact_lower in {
+        "lmol^-1h^-1",
+        "lmol^-1hr^-1",
+        "mol^-1lh^-1",
+    }:
         factor = 1.0 / 3600.0
         return raw_k * factor, factor, True, None
 
@@ -670,7 +842,10 @@ def normalize_rate_units(raw_k: float, raw_units: str) -> Tuple[float, float, bo
     if compact_lower in {
         "cm^3molecule^-1s^-1",
         "cm3molecule-1s-1",
+        "cm^3molec^-1s^-1",
+        "cm3molec-1s-1",
         "cm^3molc^-1s^-1",
+        "cm3molc-1s-1",
     }:
         factor = 1.0e-3 * AVOGADRO_CONSTANT
         return raw_k * factor, factor, True, None
@@ -683,11 +858,41 @@ def normalize_rate_units(raw_k: float, raw_units: str) -> Tuple[float, float, bo
     if compact_lower in {"s^-1", "s-1", "1/s", "sec^-1"}:
         return raw_k * 1.0, 1.0, False, "PSEUDO_FIRST_ORDER_UNIT"
 
-    if compact_lower in {"h^-1", "h-1", "hr^-1"}:
+    if compact_lower in {"h^-1", "h-1", "hr^-1", "1/h", "1/hr"}:
         factor = 1.0 / 3600.0
         return raw_k * factor, factor, False, "PSEUDO_FIRST_ORDER_UNIT"
 
     return raw_k, 1.0, False, "UNRECOGNIZED_RATE_UNIT"
+
+
+_LN10 = math.log(10.0)
+
+
+def _monoprotic_fractions(ph: float, pka: float) -> Tuple[float, float]:
+    """Overflow-free log-space Henderson-Hasselbalch fractions (alpha_0, alpha_1)."""
+    x = (pka - ph) * _LN10
+    if x >= 0.0:
+        e = math.exp(-x) if x < 700.0 else 0.0
+        alpha_0 = 1.0 / (1.0 + e)
+        alpha_1 = e / (1.0 + e)
+    else:
+        e = math.exp(x) if x > -700.0 else 0.0
+        alpha_1 = 1.0 / (1.0 + e)
+        alpha_0 = e / (1.0 + e)
+    return alpha_0, alpha_1
+
+
+def _diprotic_fractions(ph: float, p1: float, p2: float) -> Tuple[float, float, float]:
+    """Overflow/underflow-free log-space diprotic speciation fractions (alpha_0, alpha_1, alpha_2)."""
+    l0 = 0.0
+    l1 = (ph - p1) * _LN10
+    l2 = (2.0 * ph - p1 - p2) * _LN10
+    m = max(l0, l1, l2)
+    w0 = math.exp(l0 - m) if (l0 - m) > -700.0 else 0.0
+    w1 = math.exp(l1 - m) if (l1 - m) > -700.0 else 0.0
+    w2 = math.exp(l2 - m) if (l2 - m) > -700.0 else 0.0
+    denom = w0 + w1 + w2
+    return w0 / denom, w1 / denom, w2 / denom
 
 
 def verify_speciation_physics(
@@ -703,19 +908,23 @@ def verify_speciation_physics(
     """Verify Henderson-Hasselbalch speciation kinetics consistency:
     k_app(pH) = alpha_0(pH)*k_HA + alpha_1(pH)*k_A- (+ alpha_2(pH)*k_A2- if diprotic).
     """
+    required_nums = [ph, pka, k_ha, k_a_minus, tolerance_log]
+    if pka2 is not None:
+        required_nums.append(pka2)
+    if k_a2_minus is not None:
+        required_nums.append(k_a2_minus)
+    if not all(math.isfinite(v) for v in required_nums):
+        raise ValueError("All speciation parameters (ph, pka, pka2, k_ha, k_a_minus, k_a2_minus, tolerance_log) must be finite.")
+    if k_ha < 0.0 or k_a_minus < 0.0 or (k_a2_minus is not None and k_a2_minus < 0.0) or tolerance_log < 0.0:
+        raise ValueError("Intrinsic rate constants (k_ha, k_a_minus, k_a2_minus) and tolerance_log must be non-negative.")
+
     if pka2 is not None and k_a2_minus is not None:
         p1, p2 = (pka, pka2) if pka <= pka2 else (pka2, pka)
-        h = 10.0 ** (-ph)
-        ka1 = 10.0 ** (-p1)
-        ka2 = 10.0 ** (-p2)
-        denom = h * h + ka1 * h + ka1 * ka2
-        alpha_0 = (h * h) / denom
-        alpha_1 = (ka1 * h) / denom
-        alpha_2: Optional[float] = (ka1 * ka2) / denom
-        predicted = alpha_0 * k_ha + alpha_1 * k_a_minus + alpha_2 * k_a2_minus
+        alpha_0, alpha_1, alpha_2_val = _diprotic_fractions(ph, p1, p2)
+        alpha_2: Optional[float] = alpha_2_val
+        predicted = alpha_0 * k_ha + alpha_1 * k_a_minus + alpha_2_val * k_a2_minus
     else:
-        alpha_1 = 1.0 / (1.0 + 10.0 ** (pka - ph))
-        alpha_0 = 1.0 - alpha_1
+        alpha_0, alpha_1 = _monoprotic_fractions(ph, pka)
         alpha_2 = None
         predicted = alpha_0 * k_ha + alpha_1 * k_a_minus
 
@@ -723,35 +932,48 @@ def verify_speciation_physics(
     swapped_detected = False
     is_consistent = True
     notes: List[str] = []
+    sanitized_reported_k: Optional[float] = reported_k_app
 
-    if reported_k_app is not None and reported_k_app > 0 and predicted > 0:
-        discrepancy = abs(math.log10(reported_k_app) - math.log10(predicted))
-        if discrepancy > tolerance_log:
+    if reported_k_app is not None:
+        if not math.isfinite(reported_k_app):
+            sanitized_reported_k = None
             is_consistent = False
-            # Test whether pH <-> pKa column swap explains the discrepancy
-            if pka2 is None and 0.0 <= pka <= 14.0:
-                alpha_1_swap = 1.0 / (1.0 + 10.0 ** (ph - pka))
-                alpha_0_swap = 1.0 - alpha_1_swap
-                pred_swap = alpha_0_swap * k_ha + alpha_1_swap * k_a_minus
-                if pred_swap > 0:
-                    swap_disc = abs(math.log10(reported_k_app) - math.log10(pred_swap))
-                    if swap_disc <= tolerance_log:
-                        swapped_detected = True
-                        notes.append(
-                            f"Swapping pH ({ph}) <-> pKa ({pka}) reduces log10 discrepancy "
-                            f"from {discrepancy:.2f} to {swap_disc:.2f} (pH/pKa column swap!)."
-                        )
-            if not swapped_detected:
-                notes.append(
-                    f"Speciation mismatch at pH={ph:.2f}, pKa={pka:.2f}: "
-                    f"predicted k_app={predicted:.3e} vs reported {reported_k_app:.3e} M^-1 s^-1 "
-                    f"(|Δlog10 k|={discrepancy:.2f} > {tolerance_log:.2f})."
-                )
-        else:
+            notes.append(f"Reported k_app ({reported_k_app}) is non-finite and invalid.")
+        elif reported_k_app <= 0.0:
+            is_consistent = False
+            notes.append(f"Reported k_app ({reported_k_app:.3e} M^-1 s^-1) must be strictly positive.")
+        elif predicted <= 0.0:
+            is_consistent = False
             notes.append(
-                f"Speciation verified: k_app(pH={ph:.2f}) = {reported_k_app:.3e} matches "
-                f"alpha_0*k_HA + alpha_1*k_A- = {predicted:.3e} M^-1 s^-1 (|Δlog10 k|={discrepancy:.3f})."
+                f"Predicted k_app is non-positive ({predicted:.3e} M^-1 s^-1) while reported k_app = {reported_k_app:.3e} M^-1 s^-1."
             )
+        else:
+            discrepancy = abs(math.log10(reported_k_app) - math.log10(predicted))
+            if discrepancy > tolerance_log:
+                is_consistent = False
+                # Test whether pH <-> pKa column swap explains the discrepancy
+                if pka2 is None and 0.0 <= pka <= 14.0:
+                    alpha_0_swap, alpha_1_swap = _monoprotic_fractions(pka, ph)
+                    pred_swap = alpha_0_swap * k_ha + alpha_1_swap * k_a_minus
+                    if pred_swap > 0.0:
+                        swap_disc = abs(math.log10(reported_k_app) - math.log10(pred_swap))
+                        if swap_disc <= tolerance_log:
+                            swapped_detected = True
+                            notes.append(
+                                f"Swapping pH ({ph}) <-> pKa ({pka}) reduces log10 discrepancy "
+                                f"from {discrepancy:.2f} to {swap_disc:.2f} (pH/pKa column swap!)."
+                            )
+                if not swapped_detected:
+                    notes.append(
+                        f"Speciation mismatch at pH={ph:.2f}, pKa={pka:.2f}: "
+                        f"predicted k_app={predicted:.3e} vs reported {reported_k_app:.3e} M^-1 s^-1 "
+                        f"(|Δlog10 k|={discrepancy:.2f} > {tolerance_log:.2f})."
+                    )
+            else:
+                notes.append(
+                    f"Speciation verified: k_app(pH={ph:.2f}) = {reported_k_app:.3e} matches "
+                    f"alpha_0*k_HA + alpha_1*k_A- = {predicted:.3e} M^-1 s^-1 (|Δlog10 k|={discrepancy:.3f})."
+                )
     else:
         notes.append(
             f"Computed theoretical k_app(pH={ph:.2f}, pKa={pka:.2f}) = {predicted:.3e} M^-1 s^-1 "
@@ -769,7 +991,7 @@ def verify_speciation_physics(
         k_a_minus=k_a_minus,
         k_a2_minus=k_a2_minus,
         predicted_k_app=predicted,
-        reported_k_app=reported_k_app,
+        reported_k_app=sanitized_reported_k,
         log10_discrepancy=round(discrepancy, 4) if discrepancy is not None else None,
         swapped_ph_pka_detected=swapped_detected,
         is_consistent=is_consistent,
@@ -818,35 +1040,47 @@ class ChemValidator:
         errors = list(chem_res.error_codes)
         warnings = list(chem_res.validation_warnings)
 
-        # 1. Normalize units & check rate positivity
+        # 1. Normalize units & check rate positivity / finiteness
         norm_k, factor, unit_ok, unit_err = normalize_rate_units(k_value, k_units)
-        chem_res.unit_conversion_factor = factor
-        chem_res.standardized_k_M_inv_s_inv = norm_k
-        chem_res.reported_log10_k = reported_log10_k
+        chem_res.unit_conversion_factor = factor if math.isfinite(factor) else 1.0
+
+        if reported_log10_k is not None:
+            if not math.isfinite(reported_log10_k):
+                chem_res.reported_log10_k = None
+                chem_res.is_unit_consistent = False
+                errors.append("NON_FINITE_LOG_K")
+                warnings.append(f"Reported log10(k) must be finite; got {reported_log10_k}.")
+            else:
+                chem_res.reported_log10_k = reported_log10_k
+        else:
+            chem_res.reported_log10_k = None
 
         if not unit_ok and unit_err:
             chem_res.is_unit_consistent = False
+            chem_res.standardized_k_M_inv_s_inv = None
             errors.append(unit_err)
             warnings.append(
                 f"Rate unit '{k_units}' is not a valid bimolecular second-order unit ({unit_err})."
             )
 
-        if norm_k <= 0.0 or math.isnan(norm_k) or math.isinf(norm_k):
+        if not math.isfinite(k_value) or not math.isfinite(norm_k) or norm_k <= 0.0:
             chem_res.is_unit_consistent = False
+            chem_res.standardized_k_M_inv_s_inv = None
             errors.append("NON_POSITIVE_RATE_CONSTANT")
-            warnings.append(f"Rate constant must be strictly positive; got {norm_k}.")
-        else:
+            warnings.append(f"Rate constant must be strictly positive and finite; got {k_value}.")
+        elif unit_ok:
+            chem_res.standardized_k_M_inv_s_inv = norm_k
             recomputed_log = math.log10(norm_k)
             chem_res.recomputed_log10_k = round(recomputed_log, 4)
 
             # 2. Logarithmic parity cross-check: |log10(k_norm) - reported_log10_k| <= tau
-            if reported_log10_k is not None:
-                disc = abs(recomputed_log - reported_log10_k)
+            if chem_res.reported_log10_k is not None:
+                disc = abs(recomputed_log - chem_res.reported_log10_k)
                 chem_res.log_k_discrepancy = round(disc, 4)
                 if disc > self.log_k_tolerance:
                     chem_res.is_unit_consistent = False
                     # Identify common integer-decade OCR exponent shifts or mM^-1 unit traps
-                    nearest_int = round(abs(recomputed_log - reported_log10_k))
+                    nearest_int = round(abs(recomputed_log - chem_res.reported_log10_k))
                     if abs(disc - 3.0) <= 0.08:
                         errors.append("UNIT_MILLIMOLAR_TRAP_OR_1000X_SHIFT")
                     elif nearest_int >= 1 and abs(disc - nearest_int) <= 0.08:
@@ -855,7 +1089,7 @@ class ChemValidator:
                         errors.append("LOG_K_PARITY_MISMATCH")
                     warnings.append(
                         f"Logarithmic parity check failed: log10(k_norm)={recomputed_log:.2f} vs "
-                        f"reported log10(k)={reported_log10_k:.2f} (|Δ|={disc:.2f} > {self.log_k_tolerance})."
+                        f"reported log10(k)={chem_res.reported_log10_k:.2f} (|Δ|={disc:.2f} > {self.log_k_tolerance})."
                     )
 
             # 3. Smoluchowski aqueous diffusion-controlled upper bound
@@ -868,60 +1102,92 @@ class ChemValidator:
                 )
 
         # 4. Thermodynamic & liquid-phase aqueous temperature bounds
-        temp_k = temperature_c + 273.15
-        if temp_k <= 0.0:
+        if not math.isfinite(temperature_c):
             chem_res.invalid_temperature = True
-            errors.append("NEGATIVE_ABSOLUTE_TEMPERATURE")
-            warnings.append(
-                f"Unphysical negative absolute temperature: T = {temp_k:.2f} K ({temperature_c:.2f} °C <= -273.15 °C)."
-            )
-        elif temperature_c < -5.0 or temperature_c > 105.0:
-            chem_res.invalid_temperature = True
-            errors.append("OUT_OF_AQUEOUS_LIQUID_TEMPERATURE_RANGE")
-            warnings.append(
-                f"Temperature {temperature_c:.1f} °C ({temp_k:.2f} K) outside ambient liquid aqueous kinetic range."
-            )
-
-        # 5. pH bounds & pH <-> pKa column swap check
-        if ph is not None and (ph < -1.0 or ph > 15.0):
-            errors.append("INVALID_PH_RANGE")
-            warnings.append(f"Reported pH={ph} outside physically meaningful aqueous pH range [-1, 15].")
-
-        if ph is not None and pka is not None and ref is not None and ref.pka is not None:
-            # Check if extracted (pH, pKa) swapped the compound's known pKa into the pH slot!
-            dist_normal = abs(pka - ref.pka)
-            dist_swapped = abs(ph - ref.pka)
-            if dist_normal > 0.65 and dist_swapped <= 0.25 and abs(ph - pka) >= 0.7:
-                chem_res.ph_pka_swap_suspected = True
-                errors.append("PH_PKA_COLUMN_SWAP")
+            errors.append("NON_FINITE_TEMPERATURE")
+            warnings.append(f"Non-finite temperature value: {temperature_c}.")
+        else:
+            temp_k = temperature_c + 273.15
+            if temp_k <= 0.0:
+                chem_res.invalid_temperature = True
+                errors.append("NEGATIVE_ABSOLUTE_TEMPERATURE")
                 warnings.append(
-                    f"Suspected pH <-> pKa column swap for {compound_name}: "
-                    f"reported pH={ph}, pKa={pka}, whereas reference pKa is {ref.pka:.2f}."
+                    f"Unphysical negative absolute temperature: T = {temp_k:.2f} K ({temperature_c:.2f} °C <= -273.15 °C)."
                 )
+            elif temperature_c < -5.0 or temperature_c > 105.0:
+                chem_res.invalid_temperature = True
+                errors.append("OUT_OF_AQUEOUS_LIQUID_TEMPERATURE_RANGE")
+                warnings.append(
+                    f"Temperature {temperature_c:.1f} °C ({temp_k:.2f} K) outside ambient liquid aqueous kinetic range."
+                )
+
+        # 5. pH bounds & pH <-> pKa column swap check (supporting both monoprotic pKa and diprotic pKa2)
+        ph_valid = ph is not None and math.isfinite(ph)
+        pka_valid = pka is not None and math.isfinite(pka)
+        if ph is not None:
+            if not math.isfinite(ph) or ph < -1.0 or ph > 15.0:
+                errors.append("INVALID_PH_RANGE")
+                warnings.append(f"Reported pH={ph} outside physically meaningful aqueous pH range [-1, 15].")
+        if pka is not None and not math.isfinite(pka):
+            errors.append("INVALID_PKA_VALUE")
+            warnings.append(f"Reported pKa={pka} is non-finite.")
+        if pka2 is not None and not math.isfinite(pka2):
+            errors.append("INVALID_PKA_VALUE")
+            warnings.append(f"Reported pKa2={pka2} is non-finite.")
+
+        if ph_valid and pka_valid and ref is not None:
+            ref_pkas = [pk for pk in (ref.pka, ref.pka2) if pk is not None]
+            if ref_pkas:
+                # Check against ALL known pKa values (pKa1 and pKa2) so valid diprotic tables are never misflagged!
+                dist_normal = min(abs(pka - pk) for pk in ref_pkas)
+                dist_swapped = min(abs(ph - pk) for pk in ref_pkas)
+                if dist_normal > 0.65 and dist_swapped <= 0.25 and abs(ph - pka) >= 0.7:
+                    chem_res.ph_pka_swap_suspected = True
+                    errors.append("PH_PKA_COLUMN_SWAP")
+                    ref_str = ", ".join(f"{pk:.2f}" for pk in ref_pkas)
+                    warnings.append(
+                        f"Suspected pH <-> pKa column swap for {compound_name}: "
+                        f"reported pH={ph}, pKa={pka}, whereas reference pKa(s) = [{ref_str}]."
+                    )
 
         # 6. Henderson-Hasselbalch speciation physics check
         if ph is not None and pka is not None and k_ha is not None and k_a_minus is not None:
-            spec_res = verify_speciation_physics(
-                ph=ph,
-                pka=pka,
-                k_ha=k_ha,
-                k_a_minus=k_a_minus,
-                reported_k_app=norm_k if norm_k > 0 else None,
-                pka2=pka2,
-                k_a2_minus=k_a2_minus,
-                tolerance_log=self.speciation_log_tolerance,
-            )
-            chem_res.speciation_check = spec_res
-            chem_res.speciation_note = spec_res.note
-            if not spec_res.is_consistent:
+            spec_inputs = [ph, pka, k_ha, k_a_minus]
+            if pka2 is not None:
+                spec_inputs.append(pka2)
+            if k_a2_minus is not None:
+                spec_inputs.append(k_a2_minus)
+            if (
+                not all(math.isfinite(v) for v in spec_inputs)
+                or k_ha < 0.0
+                or k_a_minus < 0.0
+                or (k_a2_minus is not None and k_a2_minus < 0.0)
+            ):
                 chem_res.speciation_consistent = False
-                if spec_res.swapped_ph_pka_detected:
-                    chem_res.ph_pka_swap_suspected = True
-                    if "PH_PKA_COLUMN_SWAP" not in errors:
-                        errors.append("PH_PKA_COLUMN_SWAP")
-                else:
-                    errors.append("SPECIATION_PHYSICS_VIOLATION")
-                warnings.append(spec_res.note)
+                errors.append("INVALID_SPECIATION_PARAMETERS")
+                warnings.append("Speciation parameters contain non-finite or negative intrinsic rate constants.")
+            else:
+                spec_res = verify_speciation_physics(
+                    ph=ph,
+                    pka=pka,
+                    k_ha=k_ha,
+                    k_a_minus=k_a_minus,
+                    reported_k_app=chem_res.standardized_k_M_inv_s_inv,
+                    pka2=pka2,
+                    k_a2_minus=k_a2_minus,
+                    tolerance_log=self.speciation_log_tolerance,
+                )
+                chem_res.speciation_check = spec_res
+                chem_res.speciation_note = spec_res.note
+                if not spec_res.is_consistent:
+                    chem_res.speciation_consistent = False
+                    if spec_res.swapped_ph_pka_detected:
+                        chem_res.ph_pka_swap_suspected = True
+                        if "PH_PKA_COLUMN_SWAP" not in errors:
+                            errors.append("PH_PKA_COLUMN_SWAP")
+                    else:
+                        errors.append("SPECIATION_PHYSICS_VIOLATION")
+                    warnings.append(spec_res.note)
 
         chem_res.error_codes = list(dict.fromkeys(errors))
         chem_res.validation_warnings = warnings

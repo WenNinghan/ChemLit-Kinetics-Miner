@@ -8,7 +8,7 @@ OmniHarness (dual-agent Extractor x Domain-Physics Auditor cross-verification).
 from __future__ import annotations
 
 from typing import Any, Dict, List, Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 AuditStatus = Literal["VERIFIED", "AUTO_REPAIRED", "FLAGGED_ERROR"]
@@ -16,6 +16,8 @@ AuditStatus = Literal["VERIFIED", "AUTO_REPAIRED", "FLAGGED_ERROR"]
 
 class EvidenceSpan(BaseModel):
     """Exact document provenance span for an extracted value or record."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
 
     doc_id: str = Field(..., description="Unique identifier of source document or DOI.")
     page_num: int = Field(default=1, ge=1, description="1-based page number in source PDF/document.")
@@ -31,6 +33,20 @@ class EvidenceSpan(BaseModel):
         description="Verbatim substring extracted from source document [char_start:char_end].",
     )
 
+    @model_validator(mode="after")
+    def _validate_span_bounds(self) -> "EvidenceSpan":
+        if self.char_end < self.char_start:
+            raise ValueError(
+                f"EvidenceSpan char_end ({self.char_end}) cannot be less than char_start ({self.char_start})."
+            )
+        if self.char_end == self.char_start and not (
+            self.char_start == 0 and "unverified" in self.locator.lower()
+        ):
+            raise ValueError(
+                f"Non-placeholder EvidenceSpan must have char_end > char_start (got {self.char_start}:{self.char_end})."
+            )
+        return self
+
     def verify_against_source(self, source_text: str) -> bool:
         """Return True iff [char_start:char_end] slices the exact verbatim_quote from source_text."""
         if self.char_start < 0 or self.char_end > len(source_text) or self.char_start >= self.char_end:
@@ -40,6 +56,8 @@ class EvidenceSpan(BaseModel):
 
 class SpeciationCheckResult(BaseModel):
     """Henderson-Hasselbalch acid-base speciation consistency audit outcome."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
 
     ph: float = Field(..., description="Experimental pH evaluated.")
     pka: float = Field(..., description="Primary acid dissociation constant pKa.")
@@ -77,6 +95,8 @@ class SpeciationCheckResult(BaseModel):
 
 class ChemicalValidationResult(BaseModel):
     """Cheminformatics (RDKit) and physical/unit consistency validation outcome."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
 
     input_identifier: str = Field(..., description="Raw compound name or CAS number from text.")
     input_smiles: Optional[str] = Field(default=None, description="Raw SMILES string before sanitization.")
@@ -154,6 +174,8 @@ class ChemicalValidationResult(BaseModel):
 class ChemAuditReport(BaseModel):
     """Unified cheminformatics & domain-physics audit report for a mined kinetics record."""
 
+    model_config = ConfigDict(allow_inf_nan=False)
+
     record_id: str = Field(..., description="Identifier of the audited ReactionKineticsRecord.")
     status: AuditStatus = Field(
         ...,
@@ -205,6 +227,8 @@ class ChemAuditReport(BaseModel):
 class CrossCheckAuditLog(BaseModel):
     """Detailed dual-agent Generator-Auditor trace (compatible with OmniHarness audit pipelines)."""
 
+    model_config = ConfigDict(allow_inf_nan=False)
+
     record_id: str = Field(..., description="Identifier of the audited ReactionKineticsRecord.")
     extractor_confidence: float = Field(default=0.75, ge=0.0, le=1.0)
     auditor_verdict: Literal[
@@ -224,13 +248,15 @@ class CrossCheckAuditLog(BaseModel):
 class ReactionKineticsRecord(BaseModel):
     """Canonical schema for an extracted aqueous oxidation reaction rate constant record."""
 
+    model_config = ConfigDict(allow_inf_nan=False)
+
     record_id: str = Field(..., description="Unique record ID (e.g., 'DOC001_R01').")
     doc_id: str = Field(..., description="Source literature identifier.")
     compound_name: str = Field(..., description="Name of organic micropollutant.")
     cas_number: Optional[str] = Field(default=None, description="CAS Registry Number if present.")
     compound_class: str = Field(
-        default="Phenols",
-        description="Chemical family: 'Phenols', 'Sulfonamides', 'Beta-blockers', 'Triazines', 'Olefins', 'Amines'.",
+        default="Unknown",
+        description="Chemical family (e.g., 'Phenols', 'Carboxylic acids', 'Sulfonamides', 'Beta-blockers', 'Triazines', 'Olefins', 'Amines', 'Aromatics').",
     )
     raw_smiles: Optional[str] = Field(default=None, description="Extracted or looked-up raw SMILES.")
     canonical_smiles: Optional[str] = Field(default=None, description="RDKit-validated canonical SMILES.")
@@ -268,6 +294,10 @@ class ReactionKineticsRecord(BaseModel):
     )
     k_a_minus: Optional[float] = Field(
         default=None, description="Intrinsic conjugate-base rate constant k_A- (M^-1 s^-1) if reported."
+    )
+    k_a2_minus: Optional[float] = Field(
+        default=None,
+        description="Intrinsic di-deprotonated species rate constant k_A2- (M^-1 s^-1) for diprotic compounds.",
     )
     temperature_c: float = Field(
         default=20.0, description="Experimental temperature in degrees Celsius (°C)."

@@ -80,11 +80,20 @@ def record_matches_gold(rec: ReactionKineticsRecord, gold: Dict[str, Any]) -> bo
 
 
 def record_matches_trap(rec: ReactionKineticsRecord, trap: Dict[str, Any]) -> bool:
-    """Check if an accepted record corresponds to an injected hallucination/violation trap."""
-    return (
-        canonical_name(rec.compound_name).lower() == canonical_name(trap["compound_name"]).lower()
-        and rec.oxidant == trap["oxidant"]
-    )
+    """Check if an accepted record corresponds to an injected hallucination/violation trap.
+
+    Incorporates pH and rate-value compatibility when specified in the trap entry so
+    multi-pH tables containing both a valid row and a trap row for the same compound
+    are never misattributed.
+    """
+    if canonical_name(rec.compound_name).lower() != canonical_name(trap["compound_name"]).lower():
+        return False
+    if rec.oxidant != trap["oxidant"]:
+        return False
+    trap_ph = trap.get("ph")
+    if trap_ph is not None and rec.ph is not None and abs(rec.ph - float(trap_ph)) > 0.25:
+        return False
+    return True
 
 
 def evaluate_pipeline(
@@ -181,11 +190,16 @@ def evaluate_pipeline(
                 if was_recovered:
                     spec_swap_cases_caught += 1
 
-        # Evaluate injected trap rejection rates
+        # Evaluate injected trap rejection rates (exclude records that validly matched a gold target!)
+        unmatched_accepted = [
+            rec
+            for rec in accepted
+            if not any(record_matches_gold(rec, g) for g in gold_list)
+        ]
         for trap in trap_list:
             total_traps += 1
             ttype = trap["trap_type"]
-            leaked = any(record_matches_trap(r, trap) for r in accepted)
+            leaked = any(record_matches_trap(r, trap) for r in unmatched_accepted)
             rejected_ok = not leaked
             if rejected_ok:
                 traps_rejected += 1
@@ -212,13 +226,26 @@ def evaluate_pipeline(
         if mode == "full":
             # Also run baseline parser or inspect pre-repair vs post-repair values
             base_out = CrossVerificationEngine(mode="baseline").run(text=text, doc_id=doc_id, page_num=1)
+            base_map_ph = {
+                (
+                    canonical_name(r.compound_name).lower(),
+                    r.oxidant,
+                    round(r.ph, 1) if r.ph is not None else None,
+                ): r
+                for r in base_out.all_candidates
+            }
             base_map = {
                 (canonical_name(r.compound_name).lower(), r.oxidant): r
                 for r in base_out.all_candidates
             }
             for cand in out.all_candidates:
+                key_ph = (
+                    canonical_name(cand.compound_name).lower(),
+                    cand.oxidant,
+                    round(cand.ph, 1) if cand.ph is not None else None,
+                )
                 key = (canonical_name(cand.compound_name).lower(), cand.oxidant)
-                b_rec = base_map.get(key)
+                b_rec = base_map_ph.get(key_ph) or base_map.get(key)
                 raw_naive_k = b_rec.standardized_k if b_rec else cand.k_value
                 audit_trace_points.append({
                     "doc_id": doc_id,
@@ -296,28 +323,40 @@ def build_error_breakdown_rows(documents: List[Dict[str, Any]]) -> List[Dict[str
 
         for g in doc["gold_records"]:
             cat = g.get("failure_category", "CLEAN_GOLD")
-            if cat == "CLEAN_GOLD":
-                continue
             fam = g["compound_class"]
+            hit_b = any(record_matches_gold(rec, g) for rec in out_b.accepted_records)
+            hit_r = any(record_matches_gold(rec, g) for rec in out_r.accepted_records)
+            hit_f = any(record_matches_gold(rec, g) for rec in out_f.accepted_records)
+            if cat == "CLEAN_GOLD":
+                if not hit_f:
+                    bucket = counts[(fam, "CLEAN_GOLD_FAILURE")]
+                    bucket["total_occurrences"] += 1
+                    bucket["caught_baseline"] += int(hit_b)
+                    bucket["caught_rdkit_gate"] += int(hit_r)
+                    bucket["caught_full_miner"] += int(hit_f)
+                continue
             bucket = counts[(fam, cat)]
             bucket["total_occurrences"] += 1
-            if any(record_matches_gold(rec, g) for rec in out_b.accepted_records):
+            if hit_b:
                 bucket["caught_baseline"] += 1
-            if any(record_matches_gold(rec, g) for rec in out_r.accepted_records):
+            if hit_r:
                 bucket["caught_rdkit_gate"] += 1
-            if any(record_matches_gold(rec, g) for rec in out_f.accepted_records):
+            if hit_f:
                 bucket["caught_full_miner"] += 1
 
+        unmatched_b = [r for r in out_b.accepted_records if not any(record_matches_gold(r, g) for g in doc["gold_records"])]
+        unmatched_r = [r for r in out_r.accepted_records if not any(record_matches_gold(r, g) for g in doc["gold_records"])]
+        unmatched_f = [r for r in out_f.accepted_records if not any(record_matches_gold(r, g) for g in doc["gold_records"])]
         for trap in doc["injected_traps"]:
             cat = trap["trap_type"]
             fam = trap["compound_class"]
             bucket = counts[(fam, cat)]
             bucket["total_occurrences"] += 1
-            if not any(record_matches_trap(rec, trap) for rec in out_b.accepted_records):
+            if not any(record_matches_trap(rec, trap) for rec in unmatched_b):
                 bucket["caught_baseline"] += 1
-            if not any(record_matches_trap(rec, trap) for rec in out_r.accepted_records):
+            if not any(record_matches_trap(rec, trap) for rec in unmatched_r):
                 bucket["caught_rdkit_gate"] += 1
-            if not any(record_matches_trap(rec, trap) for rec in out_f.accepted_records):
+            if not any(record_matches_trap(rec, trap) for rec in unmatched_f):
                 bucket["caught_full_miner"] += 1
 
     rows: List[Dict[str, Any]] = []

@@ -67,12 +67,17 @@ def build_live_llm_and_holdout_figure(live: dict, out_path: Path) -> None:
     es.add_panel_header(ax_b, "b", "16-excerpt holdout F1 (%)", x_title=0.14, y=1.045)
 
     h16_det = live["published_unseen_holdout_16"]["deterministic_modes"]
-    h16_llm = live["published_unseen_holdout_16"]["models"][0]["stages"]
+    h16_models = live["published_unseen_holdout_16"]["models"]
+    assert len(h16_models) > 0, "Expected at least one LLM family in published_unseen_holdout_16"
+
+    def _mean_h16_f1(stage_k: str) -> float:
+        return float(np.mean([m["stages"][stage_k]["f1"] * 100.0 for m in h16_models]))
+
     rows_b = [
-        ("LLM + Auditor", h16_llm["llm_pure_auditor"]["f1"] * 100.0, es.C_BURGUNDY, True),
+        ("LLM + Auditor", _mean_h16_f1("llm_pure_auditor"), es.C_BURGUNDY, True),
         ("Det. Full", h16_det["full"]["f1"] * 100.0, es.C_TEAL, False),
-        ("LLM + RDKit", h16_llm["llm_rdkit"]["f1"] * 100.0, es.C_BLUE, False),
-        ("LLM Raw", h16_llm["raw_llm"]["f1"] * 100.0, es.C_SLATE, False),
+        ("LLM + RDKit", _mean_h16_f1("llm_rdkit"), es.C_BLUE, False),
+        ("LLM Raw", _mean_h16_f1("raw_llm"), es.C_SLATE, False),
         ("Det. + RDKit", h16_det["rdkit_gate"]["f1"] * 100.0, es.C_BRONZE, False),
         ("Det. Baseline", h16_det["baseline"]["f1"] * 100.0, es.C_SLATE, False),
     ]
@@ -104,25 +109,30 @@ def build_live_llm_and_holdout_figure(live: dict, out_path: Path) -> None:
         ("glm-5.3-flash", "llm_pure_auditor_vs_llm_rdkit", "GLM-5.3: Auditor vs. RDKit", es.C_TEAL, False),
     ]
     nc = len(c_specs)
+    max_hi = 0.0
     for idx, (mk, ck, clbl, col, is_hero) in enumerate(c_specs):
         yp = nc - 1 - idx
         rec = pc_map[(mk, ck)]
-        mv = rec["delta_f1_pp_mean"]
+        obs_v = rec.get("delta_f1_pp_observed", rec.get("delta_f1_pp_mean"))
         lo, hi = rec["delta_f1_pp_95ci"]
+        max_hi = max(max_hi, hi)
         ph = rec["wilcoxon_p_holm"]
         bg = es.HERO_WASH if is_hero else (es.ROW_STRIPE if idx % 2 == 1 else "white")
         ax_c.axhspan(yp - 0.44, yp + 0.44, color=bg, zorder=0)
-        ax_c.errorbar([mv], [yp], xerr=[[mv - lo], [hi - mv]], fmt="o", color=col,
+        xerr_lo = max(0.0, obs_v - lo)
+        xerr_hi = max(0.0, hi - obs_v)
+        ax_c.errorbar([obs_v], [yp], xerr=[[xerr_lo], [xerr_hi]], fmt="o", color=col,
                       markersize=5.2, lw=1.35, capsize=3.0, zorder=4)
-        p_txt = "p < 0.001*" if ph < 0.001 else f"p = {ph:.3f}*"
-        ax_c.text(hi + 0.6, yp, f"+{mv:.1f} pp ({p_txt})", fontsize=9.0, color=es.INK, va="center")
+        star = "*" if ph < 0.01 else ""
+        p_txt = f"p < 0.001{star}" if ph < 0.001 else f"p = {ph:.3f}{star}"
+        ax_c.text(hi + 0.6, yp, f"+{obs_v:.1f} pp ({p_txt})", fontsize=9.0, color=es.INK, va="center")
 
     ax_c.axvline(0.0, color=es.REF_LINE, ls="--", lw=0.9, zorder=2)
     ax_c.set_yticks(range(nc))
     ax_c.set_yticklabels([s[2] for s in reversed(c_specs)], fontsize=9.2)
-    ax_c.set_xlim(-1.5, 29.5)
+    ax_c.set_xlim(-1.5, max(29.5, max_hi + 12.5))
     ax_c.set_ylim(-0.55, nc - 0.45)
-    ax_c.set_xlabel("Paired F1 gain (percentage points; *Holm-adjusted Wilcoxon p < 0.01)")
+    ax_c.set_xlabel("Observed paired F1 gain (percentage points; *Holm-adjusted Wilcoxon p < 0.01)")
 
     es.save_editorial_png(fig, out_path)
 
@@ -182,7 +192,6 @@ def build_unit_parity_figure(bench: dict, out_path: Path) -> None:
     ax_b = fig.add_axes([0.625, 0.175, 0.345, 0.675])
 
     es.style_panel_tinted(ax_a)
-    es.add_panel_header(ax_a, "a", "Rate-constant log parity (n = 87)", x_title=0.11, y=1.035)
 
     traces = bench["audit_trace"]
     xs_v, ys_v, xs_r0, ys_r0, xs_r1, ys_r1, xs_bad, ys_bad = [], [], [], [], [], [], [], []
@@ -207,6 +216,9 @@ def build_unit_parity_figure(bench: dict, out_path: Path) -> None:
             xs_bad.append(rk)
             ys_bad.append(l_std)
 
+    n_parity = len(xs_v) + len(xs_r1) + len(xs_bad)
+    es.add_panel_header(ax_a, "a", f"Rate-constant log parity (n = {n_parity})", x_title=0.11, y=1.035)
+
     grid_x = np.linspace(-3.0, 12.0, 100)
     ax_a.plot(grid_x, grid_x, color=es.REF_LINE, ls="--", lw=0.95, zorder=2)
     ax_a.axhline(math.log10(SMOLUCHOWSKI_AQUEOUS_LIMIT), color=es.C_BURGUNDY, ls=":", lw=1.0, zorder=2)
@@ -225,27 +237,33 @@ def build_unit_parity_figure(bench: dict, out_path: Path) -> None:
     ax_a.set_ylabel(r"Standardized $\log_{10} k$ ($\mathrm{M^{-1}s^{-1}}$)")
     ax_a.legend(loc="lower right", fontsize=9.0, handletextpad=0.3)
 
-    # (b) Candidate audit disposition counts across 98 parsed candidates
+    # (b) Candidate audit disposition counts across all parsed candidates (with conservation assertion!)
     es.style_panel_horizontal(ax_b)
-    es.add_panel_header(ax_b, "b", "Candidate audit outcomes (n = 98)", x_title=0.12, y=1.035)
+    es.add_panel_header(ax_b, "b", f"Candidate audit outcomes (n = {len(traces)})", x_title=0.12, y=1.035)
     counts = defaultdict(int)
     for t in traces:
         counts[t["status"]] += 1
     disp_rows = [
         ("Verified clean", counts.get("VERIFIED", 0), es.C_TEAL, False),
         ("Auto-repaired", counts.get("AUTO_REPAIRED", 0), es.C_BLUE, True),
-        ("Rejected trap", counts.get("REJECTED", 0), es.C_BURGUNDY, True),
+        ("Rejected trap", counts.get("FLAGGED_ERROR", 0), es.C_BURGUNDY, True),
     ]
+    total_disp = sum(cnt for _, cnt, _, _ in disp_rows)
+    assert total_disp == len(traces), (
+        f"Audit disposition count mismatch: sum={total_disp} != len(traces)={len(traces)} (keys={dict(counts)})"
+    )
+    assert counts.get("FLAGGED_ERROR", 0) > 0, "Expected FLAGGED_ERROR traps > 0 in audit_trace"
     nd = len(disp_rows)
+    max_cnt = max((cnt for _, cnt, _, _ in disp_rows), default=1)
     for i, (lbl, cnt, col, hi_w) in enumerate(disp_rows):
         yp = nd - 1 - i
         ax_b.axhspan(yp - 0.40, yp + 0.40, color=(es.HERO_WASH if hi_w else "white"), zorder=0)
         ax_b.barh([yp], [cnt], height=0.48, color=col, zorder=3)
-        ax_b.text(cnt + 1.5, yp, f"{cnt}", fontsize=9.2, color=es.INK, va="center")
+        ax_b.text(cnt + max(1.2, max_cnt * 0.025), yp, f"{cnt}", fontsize=9.2, color=es.INK, va="center")
 
     ax_b.set_yticks(range(nd))
     ax_b.set_yticklabels([r[0] for r in reversed(disp_rows)], fontsize=9.2)
-    ax_b.set_xlim(0, 72)
+    ax_b.set_xlim(0, max(72, int(max_cnt * 1.24)))
     ax_b.set_ylim(-0.55, nd - 0.45)
     ax_b.set_xlabel("Candidate records")
 
@@ -336,6 +354,10 @@ def build_taxonomy_figure(csv_path: Path, out_path: Path) -> None:
     c_rdk = defaultdict(int)
     c_full = defaultdict(int)
     for r in rows:
+        if r["failure_mode"] == "CLEAN_GOLD_FAILURE":
+            continue
+        if r["compound_class"] not in fams:
+            continue
         fi = fams.index(r["compound_class"])
         cat = _map_cat(r["failure_mode"])
         ci = cats.index(cat)

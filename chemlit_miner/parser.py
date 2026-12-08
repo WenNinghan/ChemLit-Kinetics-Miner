@@ -19,6 +19,16 @@ UNICODE_SUPERSCRIPTS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻", "01234
 OxidantType = Literal["O3", "•OH", "SO4•-", "ClO•"]
 
 
+def _normalize_unicode_math(text: str) -> str:
+    """Normalize typographic minus/dashes and micro sign to canonical characters."""
+    return (
+        text.replace("\u2212", "-")
+        .replace("\u2013", "-")
+        .replace("\u2014", "-")
+        .replace("\u00b5", "\u03bc")
+    )
+
+
 @dataclass
 class ParsedRateValue:
     """Structured result of parsing a raw scientific rate constant expression."""
@@ -49,6 +59,7 @@ class ProseMention:
     k_a_minus: Optional[float]
     reported_log10_k: Optional[float]
     evidence: EvidenceSpan
+    k_a2_minus: Optional[float] = None
 
 
 def normalize_oxidant(raw_ox: str) -> Optional[OxidantType]:
@@ -94,11 +105,12 @@ def _clean_latex_text(text: str) -> str:
 
 def extract_unit_string(text: str) -> Optional[str]:
     """Extract canonicalized unit substring from a rate expression or column header."""
-    s = text.translate(UNICODE_SUPERSCRIPTS)
+    s = _normalize_unicode_math(text).translate(UNICODE_SUPERSCRIPTS)
     s = re.sub(r"\\text\{([^}]*)\}", r"\1", s)
     s = re.sub(r"\\mathrm\{([^}]*)\}", r"\1", s)
     s = (
         s.replace("$", "")
+        .replace("\\mu", "\u03bc")
         .replace("\\,", " ")
         .replace("\\;", " ")
         .replace("\\!", "")
@@ -107,25 +119,29 @@ def extract_unit_string(text: str) -> Optional[str]:
     )
     s = s.replace("\\cdot", " ").replace("·", " ")
 
-    unit_patterns = [
-        r"(cm\^?3\s*molecule\^?-1\s*s\^?-1)",
-        r"(dm\^?3\s*mol\^?-1\s*s\^?-1)",
-        r"(L\s*(?:mmol|μmol|umol|mol)\^?-1\s*(?:min|s|h|hr)\^?-1)",
-        r"((?:mmol|μmol|umol|mol)\^?-1\s*L\s*(?:min|s|h|hr)\^?-1)",
-        r"((?:mM|μM|uM|M)\^?-1\s*(?:min|s|h|hr)\^?-1)",
+    # Case-sensitive patterns first for molarity SI prefixes (mM vs M vs μM/uM; excludes MM)
+    case_sensitive_patterns = [
+        r"(?<![A-Za-z])((?:mM|\u03bcM|uM|M)\^?-1\s*(?:min|s|sec|h|hr)\^?-1)(?![A-Za-z0-9])",
+        r"(?<![A-Za-z0-9\^])((?:min|s|sec|h|hr)\^?-1\s*(?:mM|\u03bcM|uM|M)\^?-1)(?![A-Za-z0-9])",
         r"(1\s*/\s*\(\s*M\s*s\s*\))",
+    ]
+    for pat in case_sensitive_patterns:
+        m = re.search(pat, s)
+        if m:
+            return re.sub(r"\s+", " ", m.group(1)).strip()
+
+    # Case-insensitive patterns for molecular, dm^3/L mol^-1, and pseudo-first-order units
+    ci_patterns = [
+        r"(cm\^?3\s*(?:molecule|molec|molc)\^?-1\s*s\^?-1)",
+        r"(dm\^?3\s*mol\^?-1\s*s\^?-1)",
+        r"(L\s*(?:mmol|\u03bcmol|umol|mol)\^?-1\s*(?:min|s|sec|h|hr)\^?-1)",
+        r"((?:mmol|\u03bcmol|umol|mol)\^?-1\s*L\s*(?:min|s|sec|h|hr)\^?-1)",
         r"(?<![A-Za-z0-9\^])((?:min|s|sec|h|hr)\^?-1)(?![A-Za-z0-9])",
     ]
-    for pat in unit_patterns:
+    for pat in ci_patterns:
         m = re.search(pat, s, flags=re.IGNORECASE)
         if m:
-            raw_u = re.sub(r"\s+", " ", m.group(1)).strip()
-            # Preserve case of M vs mM!
-            if re.match(r"^mm", raw_u):
-                raw_u = "mM" + raw_u[2:]
-            elif re.match(r"^m\b|^m\^|-", raw_u) and raw_u[0] == "m" and not raw_u.lower().startswith("min") and not raw_u.lower().startswith("mol") and not raw_u.lower().startswith("mmol"):
-                raw_u = "M" + raw_u[1:]
-            return raw_u
+            return re.sub(r"\s+", " ", m.group(1)).strip()
     return None
 
 
@@ -150,7 +166,7 @@ def parse_scientific_rate_string(
     orig = raw_text.strip()
     ocr_repairs: List[str] = []
 
-    work = orig
+    work = _normalize_unicode_math(orig)
     # Convert Unicode superscripts (e.g., 10⁵, 10⁻², M⁻¹ s⁻¹) into caret notation
     def _sup_repl(match: re.Match[str]) -> str:
         sup_chars = match.group(1).translate(UNICODE_SUPERSCRIPTS)
@@ -163,13 +179,13 @@ def parse_scientific_rate_string(
             ocr_repairs.append("Normalized Unicode superscripts to caret notation")
             work = work_converted
 
-    # Repair OCR glyph confusions in 10^exp (e.g., l0^5, I0^5, 1O^5, lO^-3)
+    # Repair OCR glyph confusions in 10^exp (e.g., l0^5, I0^5, 1O^5, lO^-3, 10^- 2)
     if enable_ocr_repair:
-        ocr_base10_pat = re.compile(r"(?<![A-Za-z0-9])([lI1][0O])\s*\^\s*\{?\s*([+-]?\d+)\s*\}?")
+        ocr_base10_pat = re.compile(r"(?<![A-Za-z0-9])([lI1][0O])\s*\^\s*\{?\s*([+-]?\s*\d+)\s*\}?")
 
         def _fix_ocr_10(m: re.Match[str]) -> str:
             token = m.group(1)
-            exp = m.group(2)
+            exp = re.sub(r"\s+", "", m.group(2))
             if token != "10":
                 ocr_repairs.append(f"Repaired OCR base-10 token '{token}^{exp}' -> '10^{exp}'")
             return f"10^{exp}"
@@ -191,27 +207,27 @@ def parse_scientific_rate_string(
     # Check if explicit log k is reported in the same string, e.g. "(log k = 5.51)"
     reported_log_k: Optional[float] = None
     log_m = re.search(
-        r"log(?:_?\{?10\}?)?\s*\(?k[^=:\)]*\)?\s*(?:=|:)\s*([+-]?\d+(?:\.\d+)?)",
+        r"log(?:_?\{?10\}?)?\s*\(?k[^=:\)]*\)?\s*(?:=|:)\s*([+-]?\s*\d+(?:\.\d+)?)",
         s,
         flags=re.IGNORECASE,
     )
     if log_m:
-        reported_log_k = float(log_m.group(1))
+        reported_log_k = float(re.sub(r"\s+", "", log_m.group(1)))
         # Remove the log k clause from s so we can test if another primary k value exists
         s_without_log = (s[: log_m.start()] + " " + s[log_m.end() :]).strip()
     else:
         s_without_log = s
 
-    # Strip leading variable assignment like "k_O3 =" or "k_{app} =" or "k(•OH) ="
+    # Strip leading variable assignment like "k_O3 =", "k_{app} =", "k(•OH) =", or "k_O3 (pH 7) ="
     s_num = re.sub(
-        r"^\s*k(?:\s*_?\s*\{?[^=<>~:\(]*\}?|\s*\([^\)]*\))?\s*(?:=|:)?\s*",
+        r"^\s*k(?:\s*_?\s*(?:\{[^}]*\}|[^\s=<>~:\(]+))?(?:\s*\([^\)]*\))?\s*(?:(?:=|:)\s*|(?=(?:<=|>=|<|>|~)))",
         "",
         s_without_log,
         flags=re.IGNORECASE,
     ).strip()
 
-    # Strip trailing footnote markers like ^a, *, (a)
-    s_num = re.sub(r"(\^[a-z]|\*+|\([a-z]\))\s*$", "", s_num).strip()
+    # Strip trailing footnote markers like ^{a}, ^a, *, (a)
+    s_num = re.sub(r"(\^\{?[a-z]\}?|\*+|\([a-z]\))\s*$", "", s_num).strip()
 
     # Detect inequality prefix (<, <=, >, >=, ~)
     ineq: Optional[Literal["<", "<=", ">", ">=", "~"]] = None
@@ -222,14 +238,14 @@ def parse_scientific_rate_string(
 
     # Case 1: Parenthesized mantissa with uncertainty and power of 10: (3.2 ± 0.4) × 10^{5}
     pat_paren_sci = re.compile(
-        r"^\(\s*([+-]?\d+(?:\.\d+)?)\s*±\s*(\d+(?:\.\d+)?)\s*\)\s*(?:×|x|\*)\s*10\s*\^\s*\{?\s*([+-]?\d+)\s*\}?",
+        r"^\(\s*([+-]?\d+(?:\.\d+)?)\s*±\s*(\d+(?:\.\d+)?)\s*\)\s*(?:×|x|\*)\s*10\s*\^\s*\{?\s*([+-]?\s*\d+)\s*\}?",
         flags=re.IGNORECASE,
     )
     m = pat_paren_sci.search(s_num)
     if m:
         mantissa = float(m.group(1))
         unc_m = float(m.group(2))
-        exp = int(m.group(3))
+        exp = int(re.sub(r"\s+", "", m.group(3)))
         scale = 10.0**exp
         return ParsedRateValue(
             raw_string=orig,
@@ -243,14 +259,14 @@ def parse_scientific_rate_string(
 
     # Case 2: Unparenthesized mantissa ± uncertainty × 10^exp: 3.2 ± 0.4 × 10^5
     pat_unc_sci = re.compile(
-        r"^([+-]?\d+(?:\.\d+)?)\s*±\s*(\d+(?:\.\d+)?)\s*(?:×|x|\*)\s*10\s*\^\s*\{?\s*([+-]?\d+)\s*\}?",
+        r"^([+-]?\d+(?:\.\d+)?)\s*±\s*(\d+(?:\.\d+)?)\s*(?:×|x|\*)\s*10\s*\^\s*\{?\s*([+-]?\s*\d+)\s*\}?",
         flags=re.IGNORECASE,
     )
     m = pat_unc_sci.search(s_num)
     if m:
         mantissa = float(m.group(1))
         unc_m = float(m.group(2))
-        exp = int(m.group(3))
+        exp = int(re.sub(r"\s+", "", m.group(3)))
         scale = 10.0**exp
         return ParsedRateValue(
             raw_string=orig,
@@ -264,13 +280,13 @@ def parse_scientific_rate_string(
 
     # Case 3: Standard scientific notation mantissa × 10^{exp} or 10^{exp} alone
     pat_sci = re.compile(
-        r"^(?:([+-]?\d+(?:\.\d+)?)\s*(?:×|x|\*)\s*)?10\s*\^\s*\{?\s*([+-]?\d+)\s*\}?",
+        r"^(?:([+-]?\d+(?:\.\d+)?)\s*(?:×|x|\*)\s*)?10\s*\^\s*\{?\s*([+-]?\s*\d+)\s*\}?",
         flags=re.IGNORECASE,
     )
     m = pat_sci.search(s_num)
     if m:
         mantissa = float(m.group(1)) if m.group(1) is not None else 1.0
-        exp = int(m.group(2))
+        exp = int(re.sub(r"\s+", "", m.group(2)))
         return ParsedRateValue(
             raw_string=orig,
             k_value=mantissa * (10.0**exp),
@@ -281,14 +297,46 @@ def parse_scientific_rate_string(
             ocr_repairs=ocr_repairs,
         )
 
-    # Case 4: E-notation, e.g. 3.2e5 or (3.2 ± 0.4)e5
-    pat_enot = re.compile(r"^([+-]?\d+(?:\.\d+)?)[eE]([+-]?\d+)(?![A-Za-z])")
+    # Case 4a: Parenthesized E-notation with uncertainty, e.g. (3.2 ± 0.4)e5 or (3.2 ± 0.4)E-2
+    pat_paren_enot = re.compile(
+        r"^\(\s*([+-]?\d+(?:\.\d+)?)\s*±\s*(\d+(?:\.\d+)?)\s*\)\s*[eE]\s*([+-]?\s*\d+)(?![A-Za-z])"
+    )
+    m = pat_paren_enot.search(s_num)
+    if m:
+        mantissa = float(m.group(1))
+        unc_m = float(m.group(2))
+        exp = int(re.sub(r"\s+", "", m.group(3)))
+        scale = 10.0**exp
+        return ParsedRateValue(
+            raw_string=orig,
+            k_value=mantissa * scale,
+            uncertainty=unc_m * scale,
+            inequality=ineq,
+            units=detected_units,
+            reported_log10_k=reported_log_k,
+            ocr_repairs=ocr_repairs,
+        )
+
+    # Case 4b: E-notation with optional ± uncertainty, e.g. 3.2e5 or 3.2e5 ± 0.4e5
+    pat_enot = re.compile(
+        r"^([+-]?\d+(?:\.\d+)?)[eE]\s*([+-]?\s*\d+)(?![A-Za-z])"
+        r"(?:\s*±\s*(\d+(?:\.\d+)?)(?:[eE]\s*([+-]?\s*\d+)(?![A-Za-z]))?)?"
+    )
     m = pat_enot.search(s_num)
     if m:
-        val = float(f"{m.group(1)}e{m.group(2)}")
+        exp_str = re.sub(r"\s+", "", m.group(2))
+        val = float(f"{m.group(1)}e{exp_str}")
+        unc: Optional[float] = None
+        if m.group(3) is not None:
+            if m.group(4) is not None:
+                unc_exp = re.sub(r"\s+", "", m.group(4))
+                unc = float(f"{m.group(3)}e{unc_exp}")
+            else:
+                unc = float(m.group(3))
         return ParsedRateValue(
             raw_string=orig,
             k_value=val,
+            uncertainty=unc,
             inequality=ineq,
             units=detected_units,
             reported_log10_k=reported_log_k,
@@ -296,13 +344,20 @@ def parse_scientific_rate_string(
         )
 
     # Case 5: Plain decimal / integer with optional ± uncertainty (e.g., '6.0 ± 0.5 M^-1 s^-1', '< 0.1')
-    # Guard against matching unparsed OCR token like '3.2 × l0^5' when enable_ocr_repair=False!
-    if not enable_ocr_repair and re.search(r"(?:×|x|\*)\s*[lI1][0O]\s*\^", s_num):
+    # Strict guard: NEVER silently truncate remaining scientific-notation / exponent tokens!
+    if re.search(
+        r"(?:×|x|\*)\s*[lI1][0O]\s*\^|(?:×|x|\*)\s*10\b|\b10\s*\^|[eE]\s*[+-]?\s*\d",
+        s_num,
+        flags=re.IGNORECASE,
+    ):
         return None
 
     pat_plain = re.compile(r"^\(?\s*([+-]?\d+(?:,\d{3})*(?:\.\d+)?)\s*(?:±\s*(\d+(?:\.\d+)?))?\s*\)?")
     m = pat_plain.search(s_num)
     if m:
+        remainder = s_num[m.end() :].strip()
+        if re.match(r"^(?:×|x|\*|[eE]\s*[+-]?\s*\d|\^)", remainder):
+            return None
         val_str = m.group(1).replace(",", "")
         val = float(val_str)
         unc = float(m.group(2)) if m.group(2) else None
@@ -335,13 +390,13 @@ def parse_scientific_rate_string(
 def parse_temperature(raw_temp: str, header_unit_hint: Optional[str] = None) -> Optional[Tuple[float, float]]:
     """Parse temperature string into (temperature_c, temperature_k).
 
-    Handles '298 K', '293.15 K', '25 °C', '20 ± 1 °C', '25 C', and unphysical '-15 K' (for physics gate).
+    Handles '298 K', '293.15 K', '25 °C', '25 ℃', '20 ± 1 °C', '25 C', and unphysical '-15 K' (for physics gate).
     """
     if not raw_temp or not raw_temp.strip():
         return None
-    s = raw_temp.strip().replace("$", "").replace("\\circ", "°").replace("\\pm", "±")
+    s = _normalize_unicode_math(raw_temp.strip()).replace("$", "").replace("\\circ", "°").replace("\\pm", "±")
     m = re.search(
-        r"([+-]?\d+(?:\.\d+)?)\s*(?:±\s*\d+(?:\.\d+)?)?\s*(°\s*C|deg\s*C|℃|K|C)\b",
+        r"([+-]?\d+(?:\.\d+)?)\s*(?:±\s*\d+(?:\.\d+)?)?\s*(°\s*C|deg\s*C|℃|(?<![A-Za-z])K(?![A-Za-z])|(?<![A-Za-z])C(?![A-Za-z]))",
         s,
         flags=re.IGNORECASE,
     )
@@ -424,9 +479,10 @@ def _extract_document_defaults(text: str, parse_footnotes: bool = True) -> Dict[
     prose_only_lines = [
         ln for ln in text.splitlines() if not ln.strip().startswith("|") and "&" not in ln
     ]
-    prose_header_blob = "\n".join(prose_only_lines)
+    prose_header_blob = _normalize_unicode_math("\n".join(prose_only_lines))
     temp_m = re.search(
-        r"(?:T\s*=\s*|temperature\s+(?:of|at|was)\s+|at\s+|,\s*|\(\s*)([+-]?\d+(?:\.\d+)?\s*(?:±\s*\d+(?:\.\d+)?)?\s*(?:°\s*C|℃|K))\b",
+        r"(?:T\s*=\s*|temperature\s+(?:of|at|was)\s+|at\s+|and\s+|,\s*|\(\s*)"
+        r"([+-]?\d+(?:\.\d+)?\s*(?:±\s*\d+(?:\.\d+)?)?\s*(?:°\s*C|deg\s*C|℃|(?<![A-Za-z])K(?![A-Za-z])))",
         prose_header_blob,
     )
     if temp_m:
@@ -441,25 +497,26 @@ def _extract_document_defaults(text: str, parse_footnotes: bool = True) -> Dict[
         defaults["ph"] = float(ph_m.group(1))
 
     # Dominant oxidant in title/header if single-oxidant study
-    for ox_candidate in ("SO4•-", "•OH", "O3"):
-        pass
     if re.search(r"\bozonation\b|\bozone\b|k_?\{?O_?3\}?", text, flags=re.IGNORECASE) and not re.search(
         r"hydroxyl\s+radical|•OH|\\bullet\s*OH|SO_?4", text, flags=re.IGNORECASE
     ):
         defaults["oxidant"] = "O3"
 
-    # Parse footnote unit qualifiers e.g. "^a Rate constants reported in mM^-1 s^-1." or "* Units: M^-1 min^-1"
+    # Parse explicit footnote unit qualifiers only (e.g., "^a ...", "^{a} ...", "a) ...", "(a) ...", "* ...", "Note: ...")
+    # Case-sensitive [a-d] with explicit marker guarantees prose lines starting with "A ..." are NEVER captured!
     if parse_footnotes:
+        fn_pat = re.compile(
+            r"^(?:\^\{?([a-d])\}?\s+|([a-d])\)\s+|\(\s*([a-d])\s*\)\s+|(\*\*|\*)\s*|(?:[Nn]ote|[Ff]ootnote)\s*:\s*)(.+)$"
+        )
         for line in text.splitlines():
             ls = line.strip()
-            fn_m = re.match(r"^(?:\^?([a-d])|\*(\*?)|Note\s*:)\s*(.+)$", ls, flags=re.IGNORECASE)
+            fn_m = fn_pat.match(ls)
             if fn_m:
-                marker = fn_m.group(1) or ("**" if fn_m.group(2) else "*")
-                body = fn_m.group(3)
+                marker = fn_m.group(1) or fn_m.group(2) or fn_m.group(3) or fn_m.group(4) or "NOTE"
+                body = fn_m.group(5)
                 u = extract_unit_string(body)
                 if u:
                     defaults["footnote_units"][marker] = u
-                    defaults["footnote_units"]["DEFAULT_FOOTNOTE"] = u
 
     return defaults
 
@@ -493,6 +550,13 @@ def _classify_column(col_header: str) -> Tuple[str, Dict[str, Any]]:
     if re.search(r"(?<![a-z])k_?\{?(?:ha|neutral|acid|bh\+|bh|h2a)(?![a-z])", low):
         return ("k_ha", meta)
     if (
+        any(tok in low for tok in ("k_a2-", "k_a2^-", "k_a^2-", "ka2-", "k_dianion", "k_a2_minus"))
+        or re.search(r"(?<![a-z])k_?\{?a\s*(?:2\s*\^?\s*\-|\^\s*\{?2\-\}?)", low)
+        or "k_{a^{2-}}" in col_header.lower()
+        or "k_{a2^-}" in col_header.lower()
+    ):
+        return ("k_a2_minus", meta)
+    if (
         any(tok in low for tok in ("k_a-", "k_a^-", "ka-", "k_anion", "k_base", "k_deprot"))
         or re.search(r"(?<![a-z])k_?\{?a\s*\^?\s*\-", low)
         or "k_{a^-}" in col_header.lower()
@@ -524,10 +588,12 @@ class ScientificKineticsParser:
         enable_ocr_repair: bool = True,
         parse_footnotes: bool = True,
         extract_prose_standalone: bool = True,
+        strict_zero_registry: bool = False,
     ) -> None:
         self.enable_ocr_repair = enable_ocr_repair
         self.parse_footnotes = parse_footnotes
         self.extract_prose_standalone = extract_prose_standalone
+        self.strict_zero_registry = strict_zero_registry
 
     def parse_document(
         self,
@@ -549,8 +615,11 @@ class ScientificKineticsParser:
         )
         records.extend(latex_records)
 
-        # 3. Parse Prose Mentions
-        prose_mentions = self.parse_prose_mentions(text, doc_id, page_num, defaults)
+        # 3. Parse Prose Mentions (pass current-document table compound names so out-of-lexicon & zero-registry prose works!)
+        doc_table_names = sorted({r.compound_name for r in records if r.compound_name})
+        prose_mentions = self.parse_prose_mentions(
+            text, doc_id, page_num, defaults, known_names=doc_table_names
+        )
 
         # 4. If no tables exist in the excerpt (pure prose excerpt) and standalone prose enabled,
         # promote prose mentions to primary candidate ReactionKineticsRecords
@@ -651,10 +720,10 @@ class ScientificKineticsParser:
         for tab_idx, tab_match in enumerate(tab_pat.finditer(text), start=1):
             body = tab_match.group(1)
             body_offset = tab_match.start(1)
-            # Split rows by \\ while tracking exact character offsets in `text`
+            # Split rows by \\ (absorbing optional LaTeX row spacing like \\[4pt]) while tracking exact char offsets
             row_spans: List[Tuple[int, int, str]] = []
             cursor = 0
-            for sep_m in re.finditer(r"\\\\", body):
+            for sep_m in re.finditer(r"\\\\(?:\s*\[[^\]]*\])?", body):
                 r_start = body_offset + cursor
                 r_end = body_offset + sep_m.start()
                 row_spans.append((r_start, r_end, text[r_start:r_end]))
@@ -734,9 +803,10 @@ class ScientificKineticsParser:
         pka2: Optional[float] = None
         k_ha: Optional[float] = None
         k_a_minus: Optional[float] = None
+        k_a2_minus: Optional[float] = None
         temperature_c: float = defaults.get("temperature_c", 20.0)
         temperature_k: float = defaults.get("temperature_k", 293.15)
-        temp_defaulted: bool = True
+        temp_defaulted: bool = not bool(defaults.get("temperature_found", False))
         water_matrix: str = defaults.get("water_matrix", "phosphate_buffer")
         scavenger: Optional[str] = defaults.get("radical_scavenger")
 
@@ -792,6 +862,13 @@ class ScientificKineticsParser:
                 if p_am:
                     norm_am, _, _, _ = normalize_rate_units(p_am.k_value, p_am.units or "M^-1 s^-1")
                     k_a_minus = norm_am
+            elif role == "k_a2_minus":
+                p_a2 = parse_scientific_rate_string(
+                    cell, default_units=meta.get("units", "M^-1 s^-1"), enable_ocr_repair=self.enable_ocr_repair
+                )
+                if p_a2:
+                    norm_a2, _, _, _ = normalize_rate_units(p_a2.k_value, p_a2.units or "M^-1 s^-1")
+                    k_a2_minus = norm_a2
             elif role == "temperature":
                 t_parsed = parse_temperature(val_clean, header_unit_hint=meta.get("temp_hint"))
                 if t_parsed:
@@ -807,23 +884,28 @@ class ScientificKineticsParser:
         if not compound_name or not k_columns:
             return []
 
-        ref = lookup_reference_compound(compound_name)
-        resolved_class = compound_class or (ref.compound_class if ref else "Phenols")
+        ref = None if self.strict_zero_registry else lookup_reference_compound(compound_name)
+        resolved_class = compound_class or (ref.compound_class if ref else "Unknown")
         if cas_number is None and ref and ref.cas:
             cas_number = ref.cas
 
         built: List[ReactionKineticsRecord] = []
-        for offset, (raw_k_cell, k_meta) in enumerate(k_columns):
-            # Check for footnote unit marker in cell or header
+        for raw_k_cell, k_meta in k_columns:
+            # Check for explicit per-marker footnote unit in cell or header (supports k^a, k^{a}, k*, k**)
             fn_units: Optional[str] = None
             if self.parse_footnotes and defaults.get("footnote_units"):
                 fn_map: Dict[str, str] = defaults["footnote_units"]
-                fn_m = re.search(r"\^([a-d])|(\*\*|\*)\s*$", raw_k_cell.strip())
+                fn_m = re.search(r"\^\{?([a-d])\}?|(\*\*|\*)\s*$", raw_k_cell.strip())
                 if fn_m:
                     key = fn_m.group(1) or fn_m.group(2)
-                    fn_units = fn_map.get(key) or fn_map.get("DEFAULT_FOOTNOTE")
-                elif re.search(r"\^([a-d])|(\*\*|\*)", k_meta.get("raw_header", "")):
-                    fn_units = fn_map.get("DEFAULT_FOOTNOTE")
+                    fn_units = fn_map.get(key)
+                else:
+                    hdr_m = re.search(r"\^\{?([a-d])\}?|(\*\*|\*)", k_meta.get("raw_header", ""))
+                    if hdr_m:
+                        key = hdr_m.group(1) or hdr_m.group(2)
+                        fn_units = fn_map.get(key)
+                    elif "NOTE" in fn_map and not k_meta.get("units"):
+                        fn_units = fn_map.get("NOTE")
 
             default_u = fn_units or k_meta.get("units") or "M^-1 s^-1"
             parsed_k = parse_scientific_rate_string(
@@ -849,7 +931,7 @@ class ScientificKineticsParser:
                 std_k = parsed_k.k_value
 
             rep_log = reported_log10_k if reported_log10_k is not None else parsed_k.reported_log10_k
-            rec_id = f"{doc_id}_R{rec_counter_start + offset:02d}"
+            rec_id = f"{doc_id}_R{rec_counter_start + len(built):02d}"
 
             ev = EvidenceSpan(
                 doc_id=doc_id,
@@ -881,6 +963,7 @@ class ScientificKineticsParser:
                     pka2=pka2 if pka2 is not None else (ref.pka2 if ref else None),
                     k_ha=k_ha,
                     k_a_minus=k_a_minus,
+                    k_a2_minus=k_a2_minus,
                     temperature_c=temperature_c,
                     temperature_k=temperature_k,
                     temperature_defaulted=temp_defaulted,
@@ -902,6 +985,7 @@ class ScientificKineticsParser:
         doc_id: str,
         page_num: int = 1,
         defaults: Optional[Dict[str, Any]] = None,
+        known_names: Optional[List[str]] = None,
     ) -> List[ProseMention]:
         """Extract compound-specific rate constant statements from prose lines."""
         if defaults is None:
@@ -926,11 +1010,15 @@ class ScientificKineticsParser:
             if in_latex_table or not ls or ls.startswith("|") or ls.startswith("#"):
                 continue
             # Skip pure footnote legend lines without compound names
-            if re.match(r"^(\^[a-d]|\*+)\s+", ls):
+            if re.match(r"^(\^\{?[a-d]\}?|\*+)\s+", ls):
                 continue
 
-            # Split line into sentences/clauses without breaking inside decimal numbers (e.g. 7.0, 2.8)
-            boundary_pat = re.compile(r"(?:(?<!\b[A-Za-z])[.!?](?=\s+[A-Z0-9\(])|;\s+|,\s+and\s+(?=[A-Z0-9]))")
+            # Split line into sentences/clauses without breaking decimals or academic abbreviations (et al., Fig., Eq., etc.)
+            boundary_pat = re.compile(
+                r"(?:(?<!\b[A-Za-z])(?<!\bal)(?<!\bFig)(?<!\bEq)(?<!\bTab)(?<!\bRef)(?<!\bvs)(?<!\bca)"
+                r"(?<!\bNo)(?<!\bVol)(?<!\bapprox)(?<!\be\.g)(?<!\bi\.e)[.!?](?=\s+[A-Z0-9\(])"
+                r"|;\s+|,\s+and\s+(?=[A-Z0-9]))"
+            )
             seg_starts = [0]
             seg_ends: List[int] = []
             for bm in boundary_pat.finditer(stripped_nl):
@@ -958,21 +1046,23 @@ class ScientificKineticsParser:
                     continue
                 sent_clean = text[s_start:s_end]
 
-                found_comp = self._find_compound_in_sentence(sent_clean)
+                parsed_rate, rate_pos = self._extract_rate_from_sentence_with_pos(sent_clean)
+                found_comp = self._find_compound_in_sentence(
+                    sent_clean, known_names=known_names, anchor_pos=rate_pos
+                )
                 if not found_comp:
                     continue
 
                 ox = normalize_oxidant(sent_clean) or defaults.get("oxidant")
-                parsed_rate = self._extract_rate_from_sentence(sent_clean)
-                ph_m = re.search(r"\bpH\s*(?:=|of|at)?\s*([+-]?\d+(?:\.\d+)?)", sent_clean)
+                ph_m = re.search(r"\bpH\s*(?:=|of|at)?\s*([+-]?\d+(?:\.\d+)?)", _normalize_unicode_math(sent_clean))
                 ph_val = float(ph_m.group(1)) if ph_m else defaults.get("ph")
 
                 pka_m = re.search(r"\bpK_?a\s*(?:=|:)?\s*(\d+(?:\.\d+)?)", sent_clean, flags=re.IGNORECASE)
                 pka_val = float(pka_m.group(1)) if pka_m else None
 
                 t_m = re.search(
-                    r"([+-]?\d+(?:\.\d+)?\s*(?:±\s*\d+(?:\.\d+)?)?\s*(?:°\s*C|℃|K))\b",
-                    sent_clean,
+                    r"([+-]?\d+(?:\.\d+)?\s*(?:±\s*\d+(?:\.\d+)?)?\s*(?:°\s*C|deg\s*C|℃|(?<![A-Za-z])K(?![A-Za-z])))",
+                    _normalize_unicode_math(sent_clean),
                 )
                 temp_c: Optional[float] = None
                 if t_m:
@@ -982,10 +1072,11 @@ class ScientificKineticsParser:
 
                 k_ha_val = self._extract_named_sub_k(sent_clean, r"k_?\{?(?:HA|neutral|BH\+)\}?")
                 k_am_val = self._extract_named_sub_k(sent_clean, r"k_?\{?(?:A\-|A\^\-|anion|B)\}?")
+                k_a2_val = self._extract_named_sub_k(sent_clean, r"k_?\{?(?:A2\-|A2\^\-|A\^?\{?2\-\}?|dianion)\}?")
 
                 logk_m = re.search(
                     r"log(?:_?\{?10\}?)?\s*\(?k[^=:\)]*\)?\s*(?:=|:)\s*([+-]?\d+(?:\.\d+)?)",
-                    sent_clean,
+                    _normalize_unicode_math(sent_clean),
                     flags=re.IGNORECASE,
                 )
                 rep_log_k = float(logk_m.group(1)) if logk_m else (
@@ -1015,6 +1106,7 @@ class ScientificKineticsParser:
                         radical_scavenger=defaults.get("radical_scavenger"),
                         k_ha=k_ha_val,
                         k_a_minus=k_am_val,
+                        k_a2_minus=k_a2_val,
                         reported_log10_k=rep_log_k,
                         evidence=ev,
                     )
@@ -1022,31 +1114,112 @@ class ScientificKineticsParser:
 
         return mentions
 
-    def _find_compound_in_sentence(self, sentence: str) -> Optional[str]:
-        from .chem_validator import REFERENCE_COMPOUNDS
+    @staticmethod
+    def _find_generic_chemical_candidates(sentence: str) -> List[Tuple[int, int, str]]:
+        """Identify out-of-lexicon organic compound names in prose without consulting REFERENCE_COMPOUNDS."""
+        chem_suffix_pat = re.compile(
+            r"(?<![A-Za-z0-9])("
+            r"(?:(?:(?:\d+[A-Za-z]?,)*\d+[A-Za-z]?-|(?:trans|cis|ortho|meta|para|tert|sec|iso|n|p|o|m|N|O|S)-)*)"
+            r"[A-Za-z][A-Za-z0-9\-]*?"
+            r"(?:phenol|aniline|aldehyde|benzoic\s+acid|acetic\s+acid|acrylic\s+acid|propionic\s+acid|"
+            r"salicylic\s+acid|cinnamic\s+acid|sorbic\s+acid|succinic\s+acid|phthalic\s+acid|clofibric\s+acid|"
+            r"benzene|toluene|styrene|naphthalene|coumarin|pyridine|indole|benzotriazole|triazole|"
+            r"floxacin|mycin|fibrate|phthalate|caffeine|theophylline|diazepam|vanillin|cresol|guaiacol|"
+            r"triclosan|atrazine|simazine|cyanazine|propazine|prometryn|terbutryn|carbamazepine|"
+            r"diclofenac|ibuprofen|atenolol|metoprolol|propranolol|nadolol|sotalol|acebutolol|bisoprolol|"
+            r"sulfamethoxazole|sulfadiazine|sulfamethazine|sulfapyridine|sulfathiazole|sulfamerazine|"
+            r"trimethoprim|diphenhydramine|acrolein|dioxane|butanol|propanol|anisole|bromoxynil|oxamyl|"
+            r"chlorophene|mecoprop|amine|amide|nitrile|azole|azine|olol)"
+            r")(?![A-Za-z0-9])",
+            flags=re.IGNORECASE,
+        )
+        stopwords = {
+            "phosphate", "carbonate", "bicarbonate", "borate", "sulfate", "sulphate",
+            "nitrate", "ozone", "hydroxyl", "radical", "rate", "constant", "water",
+            "buffer", "solution", "acid", "base", "amine", "amide", "phenol", "olefin",
+            "triazine", "sulfonamide", "measured", "exhibited", "reacted", "confirmed",
+            "apparent", "second-order", "direct", "aqueous", "neutral", "anionic",
+        }
+        hits: List[Tuple[int, int, str]] = []
+        for m in chem_suffix_pat.finditer(sentence):
+            tok = m.group(1).strip()
+            if len(tok) < 5 or tok.lower() in stopwords:
+                continue
+            hits.append((m.start(1), m.end(1), tok))
+        return hits
 
+    def _find_compound_in_sentence(
+        self,
+        sentence: str,
+        known_names: Optional[List[str]] = None,
+        anchor_pos: Optional[int] = None,
+    ) -> Optional[str]:
         low = sentence.lower()
-        # Match longest name first to avoid partial substring collisions (e.g. "4-Chlorophenol" before "Phenol")
-        candidates: List[Tuple[int, str]] = []
-        for comp in REFERENCE_COMPOUNDS:
-            for term in (comp.name, *comp.aliases):
-                if len(term) < 4:
+        raw_hits: List[Tuple[int, int, str]] = []
+
+        # 1. Always match compound names observed in the current document's tables (zero lexicon leakage!)
+        if known_names:
+            for name in known_names:
+                term = name.strip()
+                if len(term) < 3:
                     continue
                 pat = r"(?<![A-Za-z0-9])" + re.escape(term.lower()) + r"(?![A-Za-z0-9])"
-                if re.search(pat, low):
-                    candidates.append((len(term), comp.name))
-        if candidates:
-            candidates.sort(key=lambda x: x[0], reverse=True)
-            return candidates[0][1]
-        return None
+                for m in re.finditer(pat, low):
+                    raw_hits.append((m.start(), m.end(), name))
+
+        # 2. If registry lookup is enabled, also match curated REFERENCE_COMPOUNDS
+        if not self.strict_zero_registry:
+            from .chem_validator import REFERENCE_COMPOUNDS
+
+            for comp in REFERENCE_COMPOUNDS:
+                for term in (comp.name, *comp.aliases):
+                    if len(term) < 4:
+                        continue
+                    pat = r"(?<![A-Za-z0-9])" + re.escape(term.lower()) + r"(?![A-Za-z0-9])"
+                    for m in re.finditer(pat, low):
+                        raw_hits.append((m.start(), m.end(), comp.name))
+        elif not raw_hits:
+            # Pure zero-registry fallback for standalone prose without tables: generic chemical-name pattern
+            raw_hits.extend(self._find_generic_chemical_candidates(sentence))
+
+        if not raw_hits:
+            return None
+
+        # Deduplicate overlapping spans so longest match wins at the SAME text span (e.g. "4-Chlorophenol" over nested "Phenol"),
+        # while keeping distinct separate occurrences in the sentence!
+        raw_hits.sort(key=lambda x: (-(x[1] - x[0]), x[0]))
+        kept: List[Tuple[int, int, str]] = []
+        for s_pos, e_pos, cname in raw_hits:
+            if any(not (e_pos <= ks or s_pos >= ke) for ks, ke, _ in kept):
+                continue
+            kept.append((s_pos, e_pos, cname))
+
+        if len(kept) == 1:
+            return kept[0][2]
+
+        # Multiple distinct compounds in one sentence: attribute to the compound closest to the rate expression!
+        if anchor_pos is not None:
+            def _dist(item: Tuple[int, int, str]) -> Tuple[int, int]:
+                s_pos, e_pos, _ = item
+                if e_pos <= anchor_pos:
+                    # Prefer subject preceding the rate constant, closest to it
+                    return (anchor_pos - e_pos, 0)
+                return (s_pos - anchor_pos, 1)
+
+            kept.sort(key=_dist)
+            return kept[0][2]
+
+        # Without a rate position anchor, prefer longest canonical name
+        kept.sort(key=lambda x: (-(x[1] - x[0]), x[0]))
+        return kept[0][2]
 
     def _extract_named_sub_k(self, sentence: str, var_regex: str) -> Optional[float]:
         pat = re.compile(
             var_regex
-            + r"\s*=\s*([^\s,;,\)]+(?:\s*(?:±|\\pm)\s*[^\s,;]+)?(?:\s*(?:×|\\times|\\cdot|x|\*)\s*[lI1][0O]\s*\^\s*\{?[+-]?\d+\}?)?(?:\s*(?:mM|M|L)\s*[^\s,;\.\)]*s\^?\{?-1\}?)?)",
+            + r"\s*=\s*([^\s,;,\)]+(?:\s*(?:±|\\pm)\s*[^\s,;]+)?(?:\s*(?:×|\\times|\\cdot|x|\*)\s*[lI1][0O]\s*\^\s*\{?[+-]?\s*\d+\}?)?(?:\s*(?:mM|M|L)\s*[^\s,;\.\)]*s\^?\{?-1\}?)?)",
             flags=re.IGNORECASE,
         )
-        m = pat.search(sentence)
+        m = pat.search(_normalize_unicode_math(sentence))
         if not m:
             return None
         pr = parse_scientific_rate_string(
@@ -1057,23 +1230,23 @@ class ScientificKineticsParser:
         norm_v, _, _, _ = normalize_rate_units(pr.k_value, pr.units or "M^-1 s^-1")
         return norm_v
 
-    def _extract_rate_from_sentence(self, sentence: str) -> Optional[ParsedRateValue]:
+    def _extract_rate_from_sentence_with_pos(self, sentence: str) -> Tuple[Optional[ParsedRateValue], Optional[int]]:
         # Match explicit k = ... or rate constant of ... with units, or standalone log k = ...
         patterns = [
             # Explicit k assignment e.g. k_O3 = (3.2 ± 0.4) × 10^5 M^-1 s^-1 or k_O3 < 0.1 M^-1 s^-1
-            r"(k(?:\s*_?\s*\{?(?:O_?3|•OH|\\bullet\s*OH|OH|SO_?4\^?\{?•?-\}?|app|obs)\}?)?\s*(?:=|<|<=|>|>=|~)\s*(?:\([^\)]+\)|[+-]?\d+(?:\.\d+)?(?:\s*(?:±|\\pm)\s*\d+(?:\.\d+)?)?)(?:\s*(?:×|\\times|\\cdot|·|x|\*)\s*[lI1][0O]\s*\^\s*\{?[+-]?\d+\}?|[eE][+-]?\d+|[\u2070\u00b9\u00b2\u00b3\u2074-\u2079\u207a\u207b]+)?(?:\s*(?:cm\^?3\s*molecule\^?-1\s*s\^?-1|L\s*(?:mmol|mol)\^?\{?-1\}?\s*(?:s|min)\^?\{?-1\}?|(?:mM|μM|uM|M)\^?\{?-1\}?\s*(?:s|min)\^?\{?-1\}?|(?:min|s)\^?\{?-1\}?))?)",
+            r"(k(?:\s*_?\s*\{?(?:O_?3|•OH|\\bullet\s*OH|OH|SO_?4\^?\{?•?-\}?|ClO•?|app|obs)\}?)?\s*(?:=|<|<=|>|>=|~)\s*(?:\([^\)]+\)|[+-]?\d+(?:\.\d+)?(?:\s*(?:±|\\pm)\s*\d+(?:\.\d+)?)?)(?:\s*(?:×|\\times|\\cdot|·|x|\*)\s*[lI1][0O]\s*\^\s*\{?[+-]?\s*\d+\}?|[eE]\s*[+-]?\s*\d+|[\u2070\u00b9\u00b2\u00b3\u2074-\u2079\u207a\u207b]+)?(?:\s*(?:cm\^?3\s*(?:molecule|molec)\^?-1\s*s\^?-1|L\s*(?:mmol|mol)\^?\{?-1\}?\s*(?:s|min)\^?\{?-1\}?|(?:mM|\u03bcM|uM|M)\^?\{?-1\}?\s*(?:s|min)\^?\{?-1\}?|(?:min|s)\^?\{?-1\}?))?)",
             # Value followed by bimolecular rate constant units without leading 'k ='
-            r"((?:\(\s*[+-]?\d+(?:\.\d+)?\s*(?:±|\\pm)\s*\d+(?:\.\d+)?\s*\)|(?:<=|>=|<|>|~)?\s*[+-]?\d+(?:\.\d+)?)\s*(?:(?:×|\\times|\\cdot|·|x|\*)\s*[lI1][0O]\s*\^\s*\{?[+-]?\d+\}?|[eE][+-]?\d+)?\s*(?:cm\^?3\s*molecule\^?-1\s*s\^?-1|L\s*(?:mmol|mol)\^?\{?-1\}?\s*(?:s|min)\^?\{?-1\}?|(?:mM|μM|uM|M)\^?\{?-1\}?\s*(?:s|min)\^?\{?-1\}?))",
+            r"((?:\(\s*[+-]?\d+(?:\.\d+)?\s*(?:±|\\pm)\s*\d+(?:\.\d+)?\s*\)|(?:<=|>=|<|>|~)?\s*[+-]?\d+(?:\.\d+)?)\s*(?:(?:×|\\times|\\cdot|·|x|\*)\s*[lI1][0O]\s*\^\s*\{?[+-]?\s*\d+\}?|[eE]\s*[+-]?\s*\d+)?\s*(?:cm\^?3\s*(?:molecule|molec)\^?-1\s*s\^?-1|L\s*(?:mmol|mol)\^?\{?-1\}?\s*(?:s|min)\^?\{?-1\}?|(?:mM|\u03bcM|uM|M)\^?\{?-1\}?\s*(?:s|min)\^?\{?-1\}?))",
             # Standalone log k = 5.51
             r"(log(?:_?\{?10\}?)?\s*\(?k[^=:\)]*\)?\s*(?:=|:)\s*[+-]?\d+(?:\.\d+)?)",
         ]
-        # Exclude intrinsic k_HA / k_A- if looking for apparent k, unless no apparent k exists
-        s_search = re.sub(
-            r"k_?\{?(?:HA|neutral|A\-|A\^\-|anion)\}?\s*=\s*[^,;,\)]+",
-            " ",
-            sentence,
+        # Mask intrinsic species rate constants (k_HA, k_A-, k_A2-, k_BH+, k_B) with spaces of EQUAL length to preserve indices!
+        s_norm = _normalize_unicode_math(sentence)
+        intrinsic_pat = re.compile(
+            r"\bk_?\{?(?:HA|neutral|A\^?\-|A2\^?\-|A\^?\{?2\-\}?|anion|dianion|BH\+|B)\}?\s*=\s*(?:(?!\band\b)[^,;\)\n])+",
             flags=re.IGNORECASE,
         )
+        s_search = intrinsic_pat.sub(lambda mm: " " * len(mm.group(0)), s_norm)
         for pat in patterns:
             m = re.search(pat, s_search, flags=re.IGNORECASE)
             if m:
@@ -1082,8 +1255,12 @@ class ScientificKineticsParser:
                     cand, default_units="M^-1 s^-1", enable_ocr_repair=self.enable_ocr_repair
                 )
                 if parsed is not None:
-                    return parsed
-        return None
+                    return parsed, m.start(1)
+        return None, None
+
+    def _extract_rate_from_sentence(self, sentence: str) -> Optional[ParsedRateValue]:
+        parsed, _ = self._extract_rate_from_sentence_with_pos(sentence)
+        return parsed
 
     def _prose_mention_to_record(
         self,
@@ -1094,7 +1271,7 @@ class ScientificKineticsParser:
     ) -> ReactionKineticsRecord:
         assert pm.parsed_rate is not None
         assert pm.oxidant is not None
-        ref = lookup_reference_compound(pm.compound_name)
+        ref = None if self.strict_zero_registry else lookup_reference_compound(pm.compound_name)
         units_str = pm.parsed_rate.units or "M^-1 s^-1"
         if self.enable_ocr_repair:
             std_k, _, _, _ = normalize_rate_units(pm.parsed_rate.k_value, units_str)
@@ -1103,13 +1280,14 @@ class ScientificKineticsParser:
 
         temp_c = pm.temperature_c if pm.temperature_c is not None else defaults.get("temperature_c", 20.0)
         temp_k = round(temp_c + 273.15, 4)
+        temp_defaulted = pm.temperature_c is None and not bool(defaults.get("temperature_found", False))
 
         return ReactionKineticsRecord(
             record_id=f"{doc_id}_R{rec_idx:02d}",
             doc_id=doc_id,
             compound_name=pm.compound_name,
             cas_number=ref.cas if ref else None,
-            compound_class=ref.compound_class if ref else "Phenols",
+            compound_class=ref.compound_class if ref else "Unknown",
             raw_smiles=None,
             oxidant=pm.oxidant,
             raw_k_string=pm.parsed_rate.raw_string,
@@ -1124,9 +1302,10 @@ class ScientificKineticsParser:
             pka2=ref.pka2 if ref else None,
             k_ha=pm.k_ha,
             k_a_minus=pm.k_a_minus,
+            k_a2_minus=pm.k_a2_minus,
             temperature_c=temp_c,
             temperature_k=temp_k,
-            temperature_defaulted=pm.temperature_c is None,
+            temperature_defaulted=temp_defaulted,
             water_matrix=pm.water_matrix or "phosphate_buffer",
             radical_scavenger=pm.radical_scavenger,
             evidence=pm.evidence,

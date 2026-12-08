@@ -1,8 +1,8 @@
 """Build an Out-of-Lexicon Published-Kinetics Holdout Benchmark (`strict_zero_registry=True`).
 
 Compiles 16 multi-format excerpts (Markdown pipe tables, LaTeX tabulars with unit footnotes,
-and experimental kinetic prose) covering 32 published aqueous oxidation rate constants across
-32 distinct organic compounds that have ZERO overlap with `REFERENCE_COMPOUNDS` (verified by
+and experimental kinetic prose) covering 34 published aqueous oxidation rate constants across
+34 distinct organic compounds that have ZERO overlap with `REFERENCE_COMPOUNDS` (verified by
 both identifier lookup and 14-character InChIKey connectivity layer), plus 6 structural/physical
 extraction traps (OCSR valence/ring errors, pseudo-first-order rate units, millimolar unit confusion,
 log10(k) mismatch, and super-diffusion exponent misread).
@@ -121,9 +121,9 @@ def build_holdout_documents() -> List[Dict[str, Any]]:
                 "| Anisole | COc1ccccc1 | O3 | 2.90 × 10^2 | 2.46 | 2.0 | 20.0 |\n"
             ),
             "gold_records": [
-                _gold("Benzaldehyde", "Phenols", "O=Cc1ccccc1", "O3", 2.50, 1.7, 20.0),
-                _gold("Benzene", "Olefins", "c1ccccc1", "O3", 2.00, 2.5, 20.0),
-                _gold("Anisole", "Phenols", "COc1ccccc1", "O3", 290.0, 2.0, 20.0),
+                _gold("Benzaldehyde", "Aromatics", "O=Cc1ccccc1", "O3", 2.50, 1.7, 20.0),
+                _gold("Benzene", "Aromatics", "c1ccccc1", "O3", 2.00, 2.5, 20.0),
+                _gold("Anisole", "Aromatics", "COc1ccccc1", "O3", 290.0, 2.0, 20.0),
             ],
             "injected_traps": [],
         },
@@ -227,8 +227,8 @@ def build_holdout_documents() -> List[Dict[str, Any]]:
                 "| Pyridine | c1ccncc1 | •OH | 3.10 × 10^9 | 9.49 | 7.0 | 25.0 |\n"
             ),
             "gold_records": [
-                _gold("Naphthalene", "Olefins", "c1ccc2ccccc2c1", "•OH", 9.40e9, 7.0, 25.0),
-                _gold("Coumarin", "Olefins", "O=c1ccc2ccccc2o1", "•OH", 6.90e9, 7.0, 25.0),
+                _gold("Naphthalene", "Aromatics", "c1ccc2ccccc2c1", "•OH", 9.40e9, 7.0, 25.0),
+                _gold("Coumarin", "Aromatics", "O=c1ccc2ccccc2o1", "•OH", 6.90e9, 7.0, 25.0),
                 _gold("Pyridine", "Amines", "c1ccncc1", "•OH", 3.10e9, 7.0, 25.0),
             ],
             "injected_traps": [],
@@ -247,13 +247,13 @@ def build_holdout_documents() -> List[Dict[str, Any]]:
                 "| 1,4-Dioxane | C1COCCO1 | •OH | 3.10 × 10^11 | 11.49 | 7.0 | 25.0 |\n"
             ),
             "gold_records": [
-                _gold("tert-Butanol", "Phenols", "CC(C)(C)O", "•OH", 6.00e8, 7.0, 25.0),
-                _gold("Isopropanol", "Phenols", "CC(C)O", "•OH", 1.90e9, 7.0, 25.0),
+                _gold("tert-Butanol", "Alcohols", "CC(C)(C)O", "•OH", 6.00e8, 7.0, 25.0),
+                _gold("Isopropanol", "Alcohols", "CC(C)O", "•OH", 1.90e9, 7.0, 25.0),
             ],
             "injected_traps": [
                 {
                     "compound_name": "1,4-Dioxane",
-                    "compound_class": "Phenols",
+                    "compound_class": "Ethers",
                     "oxidant": "•OH",
                     "trap_type": "SMOLUCHOWSKI_DIFFUSION_VIOLATION",
                     "description": "100x OCR exponent misread (3.1e11 exceeds Smoluchowski limit 2.5e10 M^-1 s^-1)",
@@ -277,12 +277,12 @@ def build_holdout_documents() -> List[Dict[str, Any]]:
             ),
             "gold_records": [
                 _gold("4-Hydroxybenzoic acid", "Phenols", "O=C(O)c1ccc(O)cc1", "SO4•-", 2.50e9, 7.0, 25.0),
-                _gold("Terephthalic acid", "Phenols", "O=C(O)c1ccc(C(=O)O)cc1", "SO4•-", 1.70e8, 7.0, 25.0),
+                _gold("Terephthalic acid", "Carboxylic acids", "O=C(O)c1ccc(C(=O)O)cc1", "SO4•-", 1.70e8, 7.0, 25.0),
             ],
             "injected_traps": [
                 {
                     "compound_name": "Succinic acid",
-                    "compound_class": "Phenols",
+                    "compound_class": "Carboxylic acids",
                     "oxidant": "SO4•-",
                     "trap_type": "PSEUDO_FIRST_ORDER_TRAP",
                     "description": "Pseudo-first-order decay rate constant (min^-1), not a bimolecular rate constant",
@@ -305,8 +305,8 @@ def build_holdout_documents() -> List[Dict[str, Any]]:
                 "| Mecoprop | Cc1cc(Cl)ccc1OC(C)C(=O)O | O3 | 735 | 1.09 | 2.0 | 20.0 |\n"
             ),
             "gold_records": [
-                _gold("2,4-Dichlorophenoxyacetic acid", "Phenols", "O=C(O)COc1ccc(Cl)cc1Cl", "O3", 25.1, 2.0, 20.0, cat="UNIT_TRAP_REPAIRABLE"),
-                _gold("Mecoprop", "Phenols", "Cc1cc(Cl)ccc1OC(C)C(=O)O", "O3", 12.25, 2.0, 20.0, cat="UNIT_TRAP_REPAIRABLE"),
+                _gold("2,4-Dichlorophenoxyacetic acid", "Carboxylic acids", "O=C(O)COc1ccc(Cl)cc1Cl", "O3", 25.1, 2.0, 20.0, cat="UNIT_TRAP_REPAIRABLE"),
+                _gold("Mecoprop", "Carboxylic acids", "Cc1cc(Cl)ccc1OC(C)C(=O)O", "O3", 12.25, 2.0, 20.0, cat="UNIT_TRAP_REPAIRABLE"),
             ],
             "injected_traps": [],
         },
@@ -324,13 +324,13 @@ def build_holdout_documents() -> List[Dict[str, Any]]:
                 "| Chlorobenzene | Clc1ccccc | O3 | 0.750 | -0.12 | 2.0 | 20.0 |\n"
             ),
             "gold_records": [
-                _gold("1,2,3-Trichlorobenzene", "Olefins", "Clc1cccc(Cl)c1Cl", "O3", 0.060, 3.0, 20.0),
-                _gold("Diethyl phthalate", "Phenols", "CCOC(=O)c1ccccc1C(=O)OCC", "O3", 0.140, 2.0, 20.0),
+                _gold("1,2,3-Trichlorobenzene", "Aromatics", "Clc1cccc(Cl)c1Cl", "O3", 0.060, 3.0, 20.0),
+                _gold("Diethyl phthalate", "Esters", "CCOC(=O)c1ccccc1C(=O)OCC", "O3", 0.140, 2.0, 20.0),
             ],
             "injected_traps": [
                 {
                     "compound_name": "Chlorobenzene",
-                    "compound_class": "Olefins",
+                    "compound_class": "Aromatics",
                     "oxidant": "O3",
                     "trap_type": "INVALID_VALENCE_HALLUCINATION",
                     "description": "Truncated OCSR SMILES with unclosed aromatic ring Clc1ccccc",
@@ -371,8 +371,8 @@ def build_holdout_documents() -> List[Dict[str, Any]]:
                 "| Diazepam | CN1C(=O)CN=C(c2ccccc2)c2cc(Cl)ccc21 | O3 | 0.75 | 3.88 | 7.0 | 20.0 |\n"
             ),
             "gold_records": [
-                _gold("Bezafibrate", "Phenols", "CC(C)(Oc1ccc(CCNC(=O)c2ccc(Cl)cc2)cc1)C(=O)O", "O3", 590.0, 7.0, 20.0),
-                _gold("Clofibric acid", "Phenols", "CC(C)(Oc1ccc(Cl)cc1)C(=O)O", "•OH", 4.70e9, 7.0, 20.0),
+                _gold("Bezafibrate", "Carboxylic acids", "CC(C)(Oc1ccc(CCNC(=O)c2ccc(Cl)cc2)cc1)C(=O)O", "O3", 590.0, 7.0, 20.0),
+                _gold("Clofibric acid", "Carboxylic acids", "CC(C)(Oc1ccc(Cl)cc1)C(=O)O", "•OH", 4.70e9, 7.0, 20.0),
             ],
             "injected_traps": [
                 {
@@ -470,9 +470,10 @@ def main() -> None:
         ),
         "provenance": (
             "Rate constants, pH, T, SMILES, and DOIs are compiled from published experimental studies "
-            "(Hoigne & Bader 1983, Buxton et al. 1988, Neta et al. 1988, Huber et al. 2003, Dodd et al. 2006, "
-            "Zimmermann et al. 2011, Lee & von Gunten 2012) into structured Markdown/LaTeX excerpts; "
-            "all target molecules have 0% overlap with the internal 44-compound reference registry."
+            "(Hoigne & Bader 1983, Buxton et al. 1988, Neta et al. 1988, von Gunten 2003, Huber et al. 2003, "
+            "Dodd et al. 2006, Chelme-Ayala et al. 2010 / Borowska et al. 2014, Zimmermann et al. 2011, "
+            "Lee & von Gunten 2012, and Brosillon et al. 2020) into structured Markdown/LaTeX excerpts; "
+            f"all target molecules have 0% overlap with the internal {len(REFERENCE_COMPOUNDS)}-compound reference registry."
         ),
         "strict_zero_registry_verified": True,
         "num_documents": len(docs),

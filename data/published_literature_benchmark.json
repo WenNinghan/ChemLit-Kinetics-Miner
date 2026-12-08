@@ -1,7 +1,7 @@
 {
   "benchmark_name": "ChemLit-Kinetics-Miner Out-of-Lexicon Published-Kinetics Holdout v1.0",
   "description": "16 multi-format excerpts containing 34 published experimental aqueous oxidation rate constants across 34 distinct compounds with ZERO overlap with REFERENCE_COMPOUNDS (evaluated under strict_zero_registry=True), plus 6 structural/physical validation traps.",
-  "provenance": "Rate constants, pH, T, SMILES, and DOIs are compiled from published experimental studies (Hoigne & Bader 1983, Buxton et al. 1988, Neta et al. 1988, Huber et al. 2003, Dodd et al. 2006, Zimmermann et al. 2011, Lee & von Gunten 2012) into structured Markdown/LaTeX excerpts; all target molecules have 0% overlap with the internal 44-compound reference registry.",
+  "provenance": "Rate constants, pH, T, SMILES, and DOIs are compiled from published experimental studies (Hoigne & Bader 1983, Buxton et al. 1988, Neta et al. 1988, von Gunten 2003, Huber et al. 2003, Dodd et al. 2006, Chelme-Ayala et al. 2010 / Borowska et al. 2014, Zimmermann et al. 2011, Lee & von Gunten 2012, and Brosillon et al. 2020) into structured Markdown/LaTeX excerpts; all target molecules have 0% overlap with the internal 56-compound reference registry.",
   "strict_zero_registry_verified": true,
   "num_documents": 16,
   "num_gold_records": 34,
@@ -88,7 +88,7 @@
       "gold_records": [
         {
           "compound_name": "Benzaldehyde",
-          "compound_class": "Phenols",
+          "compound_class": "Aromatics",
           "inchikey": "HUMNYLRZRPPJDN-UHFFFAOYSA-N",
           "canonical_smiles": "O=Cc1ccccc1",
           "oxidant": "O3",
@@ -101,7 +101,7 @@
         },
         {
           "compound_name": "Benzene",
-          "compound_class": "Olefins",
+          "compound_class": "Aromatics",
           "inchikey": "UHOVQNZJYSORNB-UHFFFAOYSA-N",
           "canonical_smiles": "c1ccccc1",
           "oxidant": "O3",
@@ -114,7 +114,7 @@
         },
         {
           "compound_name": "Anisole",
-          "compound_class": "Phenols",
+          "compound_class": "Aromatics",
           "inchikey": "RDOXTESZEPMUJZ-UHFFFAOYSA-N",
           "canonical_smiles": "COc1ccccc1",
           "oxidant": "O3",
@@ -291,7 +291,7 @@
       "gold_records": [
         {
           "compound_name": "Naphthalene",
-          "compound_class": "Olefins",
+          "compound_class": "Aromatics",
           "inchikey": "UFWIBTONFRDIAS-UHFFFAOYSA-N",
           "canonical_smiles": "c1ccc2ccccc2c1",
           "oxidant": "•OH",
@@ -304,7 +304,7 @@
         },
         {
           "compound_name": "Coumarin",
-          "compound_class": "Olefins",
+          "compound_class": "Aromatics",
           "inchikey": "ZYGHJZDHTFUPRJ-UHFFFAOYSA-N",
           "canonical_smiles": "O=c1ccc2ccccc2o1",
           "oxidant": "•OH",
@@ -340,7 +340,7 @@
       "gold_records": [
         {
           "compound_name": "tert-Butanol",
-          "compound_class": "Phenols",
+          "compound_class": "Alcohols",
           "inchikey": "DKGAVHZHDRPRBM-UHFFFAOYSA-N",
           "canonical_smiles": "CC(C)(C)O",
           "oxidant": "•OH",
@@ -353,7 +353,7 @@
         },
         {
           "compound_name": "Isopropanol",
-          "compound_class": "Phenols",
+          "compound_class": "Alcohols",
           "inchikey": "KFZMGEQAYNKOFK-UHFFFAOYSA-N",
           "canonical_smiles": "CC(C)O",
           "oxidant": "•OH",
@@ -368,7 +368,7 @@
       "injected_traps": [
         {
           "compound_name": "1,4-Dioxane",
-          "compound_class": "Phenols",
+          "compound_class": "Ethers",
           "oxidant": "•OH",
           "trap_type": "SMOLUCHOWSKI_DIFFUSION_VIOLATION",
           "description": "100x OCR exponent misread (3.1e11 exceeds Smoluchowski limit 2.5e10 M^-1 s^-1)",
@@ -399,7 +399,7 @@
         },
         {
           "compound_name": "Terephthalic acid",
-          "compound_class": "Phenols",
+          "compound_class": "Carboxylic acids",
           "inchikey": "KKEYFWRCBNTPAC-UHFFFAOYSA-N",
           "canonical_smiles": "O=C(O)c1ccc(C(=O)O)cc1",
           "oxidant": "SO4•-",
@@ -414,7 +414,7 @@
       "injected_traps": [
         {
           "compound_name": "Succinic acid",
-          "compound_class": "Phenols",
+          "compound_class": "Carboxylic acids",
           "oxidant": "SO4•-",
           "trap_type": "PSEUDO_FIRST_ORDER_TRAP",
           "description": "Pseudo-first-order decay rate constant (min^-1), not a bimolecular rate constant",
@@ -432,7 +432,7 @@
       "gold_records": [
         {
           "compound_name": "2,4-Dichlorophenoxyacetic acid",
-          "compound_class": "Phenols",
+          "compound_class": "Carboxylic acids",
           "inchikey": "OVSKIKFHRZPJSS-UHFFFAOYSA-N",
           "canonical_smiles": "O=C(O)COc1ccc(Cl)cc1Cl",
           "oxidant": "O3",
@@ -445,7 +445,7 @@
         },
         {
           "compound_name": "Mecoprop",
-          "compound_class": "Phenols",
+          "compound_class": "Carboxylic acids",
           "inchikey": "WNTGYJSOUMFZEP-UHFFFAOYSA-N",
           "canonical_smiles": "Cc1cc(Cl)ccc1OC(C)C(=O)O",
           "oxidant": "O3",
@@ -468,7 +468,7 @@
       "gold_records": [
         {
           "compound_name": "1,2,3-Trichlorobenzene",
-          "compound_class": "Olefins",
+          "compound_class": "Aromatics",
           "inchikey": "RELMFMZEBKVZJC-UHFFFAOYSA-N",
           "canonical_smiles": "Clc1cccc(Cl)c1Cl",
           "oxidant": "O3",
@@ -481,7 +481,7 @@
         },
         {
           "compound_name": "Diethyl phthalate",
-          "compound_class": "Phenols",
+          "compound_class": "Esters",
           "inchikey": "FLKPEMZONWLCSK-UHFFFAOYSA-N",
           "canonical_smiles": "CCOC(=O)c1ccccc1C(=O)OCC",
           "oxidant": "O3",
@@ -496,7 +496,7 @@
       "injected_traps": [
         {
           "compound_name": "Chlorobenzene",
-          "compound_class": "Olefins",
+          "compound_class": "Aromatics",
           "oxidant": "O3",
           "trap_type": "INVALID_VALENCE_HALLUCINATION",
           "description": "Truncated OCSR SMILES with unclosed aromatic ring Clc1ccccc",
@@ -550,7 +550,7 @@
       "gold_records": [
         {
           "compound_name": "Bezafibrate",
-          "compound_class": "Phenols",
+          "compound_class": "Carboxylic acids",
           "inchikey": "IIBYAHWJQTYFKB-UHFFFAOYSA-N",
           "canonical_smiles": "CC(C)(Oc1ccc(CCNC(=O)c2ccc(Cl)cc2)cc1)C(=O)O",
           "oxidant": "O3",
@@ -563,7 +563,7 @@
         },
         {
           "compound_name": "Clofibric acid",
-          "compound_class": "Phenols",
+          "compound_class": "Carboxylic acids",
           "inchikey": "TXCGAZHTZHNUAI-UHFFFAOYSA-N",
           "canonical_smiles": "CC(C)(Oc1ccc(Cl)cc1)C(=O)O",
           "oxidant": "•OH",

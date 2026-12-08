@@ -4,8 +4,8 @@ Evaluates three independent LLM families (`deepseek-flash`, `qwen3.8-flash`, `gl
 via `/v1/messages` across TWO benchmarks:
   1. `data/benchmark_corpus.json` (48 diagnostic excerpts, 80 target records, 18 traps)
   2. `data/published_literature_benchmark.json` (16 out-of-lexicon published-kinetics excerpts,
-     32 unseen target compounds with 0% overlap with `REFERENCE_COMPOUNDS`, 6 traps, evaluated
-     strictly with `strict_zero_registry=True`!)
+     34 unseen target compounds with 0% overlap with the internal 56-compound `REFERENCE_COMPOUNDS`,
+     6 traps, evaluated strictly with `strict_zero_registry=True`!)
 
 Critically separates FOUR stages so pure LLM verification is NEVER confounded with deterministic
 table-parser record injection:
@@ -26,73 +26,44 @@ import concurrent.futures
 import copy
 import hashlib
 import json
+import math
 import os
-import re
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from chemlit_miner.chem_validator import lookup_reference_compound
 from chemlit_miner.cross_verifier import CrossVerificationEngine
-from chemlit_miner.parser import ScientificKineticsParser, normalize_oxidant
-from chemlit_miner.schema import EvidenceSpan, ReactionKineticsRecord
+from chemlit_miner.editorial_style import holm_adjust
+from chemlit_miner.llm_extractor import (
+    EXTRACTION_SYSTEM_PROMPT,
+    PROMPT_VERSION,
+    SCHEMA_INSTRUCTION,
+    bind_evidence_span,
+    extract_json_obj,
+    llm_json_to_candidates,
+)
+from chemlit_miner.parser import ScientificKineticsParser
+from chemlit_miner.schema import ReactionKineticsRecord
 from scripts.run_evaluation import canonical_name, record_matches_gold, record_matches_trap
 
-
-PROMPT_VERSION = "v2_strict_json_schema"
-
-EXTRACTION_SYSTEM_PROMPT = (
-    "You are an expert environmental chemistry data extraction engine. "
-    "Output ONLY a valid raw JSON object matching the requested schema, with no Markdown tables or commentary."
-)
-
-SCHEMA_INSTRUCTION = (
-    "Extract all reported bimolecular aqueous oxidation reaction rate constants from the scientific excerpt below.\n"
-    "IMPORTANT: Return ONLY a single valid JSON object (no Markdown pipe tables, no prose) with this exact schema:\n"
-    '{"records": [{"compound_name": "string", "raw_smiles": "string or null", '
-    '"oxidant": "O3" | "•OH" | "SO4•-" | "ClO•", '
-    '"inequality": "<" | "<=" | ">" | ">=" | null, '
-    '"k_value": number, "k_units": "exact unit string from table/header/footnote (e.g. M^-1 s^-1, mM^-1 s^-1, M^-1 min^-1, min^-1)", '
-    '"standardized_k_M_inv_s_inv": number, "reported_log10_k": number | null, '
-    '"ph": number | null, "pka": number | null, "k_ha": number | null, "k_a_minus": number | null, '
-    '"temperature_c": number, "verbatim_quote": "exact substring copied verbatim from the excerpt"}]}'
-)
-
-
-def _extract_json_obj(raw: str) -> Dict[str, Any]:
-    txt = raw.strip()
-    fenced = re.findall(r"```(?:json)?\s*\n?(.*?)```", txt, flags=re.DOTALL | re.IGNORECASE)
-    for cand in fenced[::-1] + [txt]:
-        cand = cand.strip()
-        try:
-            obj = json.loads(cand)
-            if isinstance(obj, dict):
-                return obj
-            if isinstance(obj, list):
-                return {"records": obj}
-        except Exception:
-            pass
-        idx_l = cand.find("{")
-        idx_r = cand.rfind("}")
-        if 0 <= idx_l < idx_r:
-            try:
-                obj = json.loads(cand[idx_l : idx_r + 1])
-                if isinstance(obj, dict):
-                    return obj
-            except Exception:
-                continue
-    return {}
+# Aliases retained for backwards compatibility with existing unit tests
+_extract_json_obj = extract_json_obj
+_bind_evidence_span = bind_evidence_span
+_llm_json_to_candidates = llm_json_to_candidates
 
 
 class LiveMessagesClient:
-    """Zero-dependency `/v1/messages` client with thread-safe JSONL trace caching."""
+    """Zero-dependency `/v1/messages` client with thread-safe JSONL trace caching & transient-only retry."""
+
+    RETRYABLE_HTTP_CODES = {408, 429, 500, 502, 503, 504}
 
     def __init__(self, api_key: str, base_url: str, trace_path: Path) -> None:
         self.api_key = api_key
@@ -102,9 +73,16 @@ class LiveMessagesClient:
         self._lock = threading.Lock()
         self._cache: Dict[str, Dict[str, Any]] = {}
         if self.trace_path.exists():
-            for ln in self.trace_path.read_text(encoding="utf-8").splitlines():
-                if ln.strip():
+            for line_no, ln in enumerate(self.trace_path.read_text(encoding="utf-8").splitlines(), start=1):
+                if not ln.strip():
+                    continue
+                try:
                     rec = json.loads(ln)
+                except json.JSONDecodeError:
+                    # Tolerate a truncated trailing JSONL line cleanly without crashing offline replay
+                    print(f"[Warn] Skipping malformed JSONL trace line {line_no} in {self.trace_path}", file=sys.stderr)
+                    continue
+                if isinstance(rec, dict) and "call_key" in rec:
                     self._cache[rec["call_key"]] = rec
 
     @staticmethod
@@ -121,7 +99,7 @@ class LiveMessagesClient:
 
         if not self.api_key:
             raise RuntimeError(
-                f"Cache miss for ({model}, {doc_id}). Set CHEMLIT_API_KEY / CROSSVERIFY_API_KEY for live extraction."
+                f"Cache miss for ({model}, {doc_id}). Set CHEMLIT_API_KEY / CHEMLIT_LLM_API_KEY for live extraction."
             )
 
         url = (
@@ -143,9 +121,8 @@ class LiveMessagesClient:
         headers = {
             "Content-Type": "application/json",
             "x-api-key": self.api_key,
-            "Authorization": f"Bearer {self.api_key}",
             "anthropic-version": "2023-06-01",
-            "User-Agent": "ChemLitKineticsMiner/0.3",
+            "User-Agent": "ChemLitKineticsMiner/0.4",
         }
         last_err: Optional[Exception] = None
         for attempt in range(6):
@@ -181,128 +158,21 @@ class LiveMessagesClient:
                     with self.trace_path.open("a", encoding="utf-8") as f:
                         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
                 return rec
-            except Exception as exc:
+            except urllib.error.HTTPError as exc:
                 last_err = exc
+                if exc.code not in self.RETRYABLE_HTTP_CODES or attempt == 5:
+                    raise RuntimeError(
+                        f"Live LLM HTTP {exc.code} error for ({model}, {doc_id}): {exc}"
+                    ) from exc
                 time.sleep(2.4 * (attempt + 1))
+            except (urllib.error.URLError, TimeoutError) as exc:
+                last_err = exc
+                if attempt == 5:
+                    break
+                time.sleep(2.4 * (attempt + 1))
+            except Exception as exc:
+                raise RuntimeError(f"Live LLM call failed for ({model}, {doc_id}): {exc}") from exc
         raise RuntimeError(f"Live LLM call failed for ({model}, {doc_id}): {last_err}")
-
-
-def _bind_evidence_span(doc_id: str, source_text: str, quote_hint: str, cname: str = "") -> EvidenceSpan:
-    q = (quote_hint or "").strip()
-    if q and q in source_text:
-        idx = source_text.index(q)
-        return EvidenceSpan(
-            doc_id=doc_id,
-            page_num=1,
-            locator="LLM Verbatim Span",
-            char_start=idx,
-            char_end=idx + len(q),
-            verbatim_quote=q,
-        )
-    # Check single-line normalized whitespace match or exact line containing compound_name
-    if cname.strip():
-        for line in source_text.splitlines():
-            ls = line.strip()
-            if ls and cname.lower() in ls.lower():
-                idx = source_text.index(ls)
-                return EvidenceSpan(
-                    doc_id=doc_id,
-                    page_num=1,
-                    locator="Source Line Match",
-                    char_start=idx,
-                    char_end=idx + len(ls),
-                    verbatim_quote=ls,
-                )
-    return EvidenceSpan(
-        doc_id=doc_id,
-        page_num=1,
-        locator="Unverified Span",
-        char_start=0,
-        char_end=0,
-        verbatim_quote=q or "[missing quote]",
-    )
-
-
-def _llm_json_to_candidates(
-    doc_id: str,
-    source_text: str,
-    raw_resp: str,
-    strict_zero_registry: bool = False,
-) -> List[ReactionKineticsRecord]:
-    parsed = _extract_json_obj(raw_resp)
-    raw_list = parsed.get("records", [])
-    if not isinstance(raw_list, list):
-        return []
-    out: List[ReactionKineticsRecord] = []
-    for idx, item in enumerate(raw_list, start=1):
-        if not isinstance(item, dict):
-            continue
-        cname = str(item.get("compound_name") or "").strip()
-        if not cname:
-            continue
-        ox = normalize_oxidant(str(item.get("oxidant") or "")) or "O3"
-        try:
-            k_val = float(item.get("k_value", 0.0) or 0.0)
-        except Exception:
-            continue
-        k_units = str(item.get("k_units") or "M^-1 s^-1").strip()
-        try:
-            std_k = float(item.get("standardized_k_M_inv_s_inv") or k_val)
-        except Exception:
-            std_k = k_val
-        ineq = item.get("inequality")
-        if ineq not in ("<", "<=", ">", ">=", "~"):
-            ineq = None
-
-        def _opt_float(key: str) -> Optional[float]:
-            v = item.get(key)
-            if v is None or v == "":
-                return None
-            try:
-                return float(v)
-            except Exception:
-                return None
-
-        temp_c = _opt_float("temperature_c")
-        temp_defaulted = temp_c is None
-        if temp_c is None:
-            temp_c = 20.0
-        ref = None if strict_zero_registry else lookup_reference_compound(cname)
-        c_class = ref.compound_class if ref else "Phenols"
-        raw_smi = item.get("raw_smiles")
-        raw_smi_str = str(raw_smi).strip() if raw_smi not in (None, "", "null", "None") else None
-        ev = _bind_evidence_span(doc_id, source_text, str(item.get("verbatim_quote") or ""), cname)
-        out.append(
-            ReactionKineticsRecord(
-                record_id=f"{doc_id}_LLM_{idx:02d}",
-                doc_id=doc_id,
-                compound_name=cname,
-                compound_class=c_class,
-                raw_smiles=raw_smi_str,
-                oxidant=ox,
-                raw_k_string=f"{k_val} {k_units}",
-                inequality=ineq,
-                k_value=k_val,
-                k_units=k_units,
-                standardized_k=std_k,
-                reported_log10_k=_opt_float("reported_log10_k"),
-                ph=_opt_float("ph"),
-                pka=_opt_float("pka"),
-                k_ha=_opt_float("k_ha"),
-                k_a_minus=_opt_float("k_a_minus"),
-                temperature_c=temp_c,
-                temperature_k=round(temp_c + 273.15, 4),
-                temperature_defaulted=temp_defaulted,
-                evidence=ev,
-            )
-        )
-    return out
-
-
-def _name_key(name: str, strict_zero_registry: bool) -> str:
-    if strict_zero_registry:
-        return name.strip().lower()
-    return canonical_name(name).lower()
 
 
 def _record_matches_gold_mode(
@@ -329,8 +199,6 @@ def _record_matches_gold_mode(
             return False
         if (rec.inequality or None) != (gold.get("inequality") or None):
             return False
-        import math
-
         if not (math.isfinite(rec.standardized_k) and rec.standardized_k > 0 and gold["standardized_k"] > 0):
             return False
         if abs(math.log10(rec.standardized_k) - math.log10(gold["standardized_k"])) > 0.05:
@@ -352,7 +220,12 @@ def evaluate_llm_model(
     strict_zero_registry: bool = False,
 ) -> Dict[str, Any]:
     """Evaluate 4 progressive verification stages on genuine live LLM outputs."""
-    parser = ScientificKineticsParser(enable_ocr_repair=True, parse_footnotes=True, extract_prose_standalone=True)
+    parser = ScientificKineticsParser(
+        enable_ocr_repair=True,
+        parse_footnotes=True,
+        extract_prose_standalone=True,
+        strict_zero_registry=strict_zero_registry,
+    )
     full_engine = CrossVerificationEngine(mode="full", strict_zero_registry=strict_zero_registry)
 
     stage_specs = [
@@ -395,57 +268,20 @@ def evaluate_llm_model(
             else:
                 # Stage 4: Explicit Hybrid (LLM + Deterministic Table/Footnote/Prose Reconciler)
                 det_cands, prose_mentions = parser.parse_document(text=text, doc_id=doc_id, page_num=1)
-                det_by_key = {
-                    (_name_key(r.compound_name, strict_zero_registry), r.oxidant): r
-                    for r in det_cands
-                }
-                merged_cands: List[ReactionKineticsRecord] = []
-                seen_keys = set()
-                for lc in copy.deepcopy(llm_cands):
-                    k_pair = (_name_key(lc.compound_name, strict_zero_registry), lc.oxidant)
-                    first_for_key = k_pair not in seen_keys
-                    seen_keys.add(k_pair)
-                    if k_pair in det_by_key:
-                        dr = det_by_key[k_pair]
-                        if not lc.evidence.verify_against_source(text):
-                            if first_for_key:
-                                merged_cands.append(dr)
-                            continue
-                        if dr.k_units != "M^-1 s^-1" and lc.k_units == "M^-1 s^-1":
-                            lc.k_units = dr.k_units
-                        if lc.k_ha is None:
-                            lc.k_ha = dr.k_ha
-                        if lc.k_a_minus is None:
-                            lc.k_a_minus = dr.k_a_minus
-                        if lc.reported_log10_k is None:
-                            lc.reported_log10_k = dr.reported_log10_k
-                    merged_cands.append(lc)
-
-                for k_pair, dr in det_by_key.items():
-                    if k_pair not in seen_keys:
-                        merged_cands.append(dr)
-                        seen_keys.add(k_pair)
-                for pm in prose_mentions:
-                    if pm.parsed_rate is not None and pm.oxidant is not None:
-                        pk = (_name_key(pm.compound_name, strict_zero_registry), pm.oxidant)
-                        if pk not in seen_keys:
-                            defaults = {
-                                "temperature_c": merged_cands[0].temperature_c if merged_cands else 20.0,
-                                "water_matrix": "phosphate_buffer",
-                            }
-                            merged_cands.append(
-                                parser._prose_mention_to_record(
-                                    pm, doc_id=doc_id, rec_idx=len(merged_cands) + 1, defaults=defaults
-                                )
-                            )
-                            seen_keys.add(pk)
-
+                merged_cands = full_engine.merge_hybrid_candidates(
+                    text=text,
+                    doc_id=doc_id,
+                    llm_cands=llm_cands,
+                    det_cands=det_cands,
+                    prose_mentions=prose_mentions,
+                )
                 accepted = full_engine._run_full_dual_audit(
                     text, doc_id, merged_cands, prose_mentions
                 ).accepted_records
 
             total_accepted += len(accepted)
-            matched_g = set()
+            matched_g: Set[int] = set()
+            unmatched_accepted: List[ReactionKineticsRecord] = []
             for rec in accepted:
                 hit_i = None
                 for gi, g in enumerate(gold_list):
@@ -457,12 +293,18 @@ def evaluate_llm_model(
                     matched_g.add(hit_i)
                 else:
                     fp += 1
+                    unmatched_accepted.append(rec)
             fn += len(gold_list) - len(matched_g)
 
+            unmatched_raw = [
+                r
+                for r in llm_cands
+                if not any(_record_matches_gold_mode(r, g, strict_zero_registry) for g in gold_list)
+            ]
             for trap in trap_list:
                 total_traps += 1
-                was_prop = any(record_matches_trap(r, trap) for r in llm_cands)
-                leaked = any(record_matches_trap(r, trap) for r in accepted)
+                was_prop = any(record_matches_trap(r, trap) for r in unmatched_raw)
+                leaked = any(record_matches_trap(r, trap) for r in unmatched_accepted)
                 if not leaked:
                     traps_rejected += 1
                 if was_prop:
@@ -520,7 +362,8 @@ def evaluate_deterministic_suite(
             gold_list = doc["gold_records"]
             total_gold += len(gold_list)
             total_accepted += len(accepted)
-            matched_g = set()
+            matched_g: Set[int] = set()
+            unmatched_accepted: List[ReactionKineticsRecord] = []
             for r in accepted:
                 hit_i = None
                 for gi, g in enumerate(gold_list):
@@ -532,10 +375,11 @@ def evaluate_deterministic_suite(
                     matched_g.add(hit_i)
                 else:
                     fp += 1
+                    unmatched_accepted.append(r)
             fn += len(gold_list) - len(matched_g)
             for trap in doc["injected_traps"]:
                 total_traps += 1
-                if not any(record_matches_trap(r, trap) for r in accepted):
+                if not any(record_matches_trap(r, trap) for r in unmatched_accepted):
                     traps_rejected += 1
         prec = tp / max(1, tp + fp)
         rec = tp / max(1, total_gold)
@@ -554,6 +398,148 @@ def evaluate_deterministic_suite(
     return out_modes
 
 
+def compute_paired_stage_contrasts(
+    models: List[str],
+    docs_list: List[Dict[str, Any]],
+    traces_by_model: Dict[str, Dict[str, Dict[str, Any]]],
+    *,
+    zero_reg: bool,
+    seed: int = 2026,
+    n_boot: int = 10000,
+) -> List[Dict[str, Any]]:
+    """Compute excerpt-paired micro-F1 observed deltas, shared cluster bootstrap 95% CIs,
+    unrounded float64 Holm-adjusted Wilcoxon signed-rank & exact two-sided sign tests,
+    and exact per-target valid-target loss counts.
+    """
+    import numpy as np
+    from scipy.stats import binomtest, wilcoxon
+
+    if not docs_list:
+        return []
+
+    def _per_doc_eval(
+        m_name: str,
+    ) -> Tuple[Dict[str, List[Tuple[int, int, int]]], Dict[str, List[Set[int]]]]:
+        eng_full = CrossVerificationEngine(mode="full", strict_zero_registry=zero_reg)
+        parser = eng_full.parser
+        per_counts: Dict[str, List[Tuple[int, int, int]]] = {
+            "raw_llm": [],
+            "llm_rdkit": [],
+            "llm_pure_auditor": [],
+        }
+        per_gold_sets: Dict[str, List[Set[int]]] = {
+            "raw_llm": [],
+            "llm_rdkit": [],
+            "llm_pure_auditor": [],
+        }
+        for doc in docs_list:
+            did = doc["doc_id"]
+            txt = doc["text"]
+            raw_txt = traces_by_model[m_name][did]["raw_response"]
+            cands = _llm_json_to_candidates(did, txt, raw_txt, strict_zero_registry=zero_reg)
+            _, prose_mentions = parser.parse_document(text=txt, doc_id=did, page_num=1)
+            stage_map = {
+                "raw_llm": cands,
+                "llm_rdkit": eng_full._run_rdkit_gate(txt, did, copy.deepcopy(cands)).accepted_records,
+                "llm_pure_auditor": eng_full._run_full_dual_audit(
+                    txt, did, copy.deepcopy(cands), prose_mentions
+                ).accepted_records,
+            }
+            gold_list = doc["gold_records"]
+            for sk, acc in stage_map.items():
+                mg: Set[int] = set()
+                tp_d = fp_d = 0
+                for rec in acc:
+                    hi = None
+                    for gi, g in enumerate(gold_list):
+                        if gi not in mg and _record_matches_gold_mode(rec, g, zero_reg):
+                            hi = gi
+                            break
+                    if hi is not None:
+                        tp_d += 1
+                        mg.add(hi)
+                    else:
+                        fp_d += 1
+                fn_d = len(gold_list) - len(mg)
+                per_counts[sk].append((tp_d, fp_d, fn_d))
+                per_gold_sets[sk].append(mg)
+        return per_counts, per_gold_sets
+
+    n_d = len(docs_list)
+    rng_b = np.random.default_rng(seed)
+    # Shared excerpt-cluster resample indices across all 6 pre-specified contrasts
+    idx_b = rng_b.integers(0, n_d, size=(n_boot, n_d))
+
+    paired_contrasts: List[Dict[str, Any]] = []
+    raw_wil_ps: List[float] = []
+    raw_sign_ps: List[float] = []
+
+    for m_name in models:
+        pdc, pdg = _per_doc_eval(m_name)
+        for s_hi, s_lo in (("llm_pure_auditor", "raw_llm"), ("llm_pure_auditor", "llm_rdkit")):
+            arr_hi = np.asarray(pdc[s_hi], dtype=float)
+            arr_lo = np.asarray(pdc[s_lo], dtype=float)
+
+            # Exact sample observed micro-F1 point estimate
+            tot_hi = arr_hi.sum(axis=0)
+            tot_lo = arr_lo.sum(axis=0)
+            f1_hi_obs = 2.0 * tot_hi[0] / max(1.0, 2.0 * tot_hi[0] + tot_hi[1] + tot_hi[2])
+            f1_lo_obs = 2.0 * tot_lo[0] / max(1.0, 2.0 * tot_lo[0] + tot_lo[1] + tot_lo[2])
+            delta_obs_pp = (f1_hi_obs - f1_lo_obs) * 100.0
+
+            # Shared paired cluster bootstrap distribution
+            sum_hi = arr_hi[idx_b].sum(axis=1)
+            sum_lo = arr_lo[idx_b].sum(axis=1)
+            f1_hi_b = 2.0 * sum_hi[:, 0] / np.maximum(1.0, 2.0 * sum_hi[:, 0] + sum_hi[:, 1] + sum_hi[:, 2])
+            f1_lo_b = 2.0 * sum_lo[:, 0] / np.maximum(1.0, 2.0 * sum_lo[:, 0] + sum_lo[:, 1] + sum_lo[:, 2])
+            diff_pp = (f1_hi_b - f1_lo_b) * 100.0
+
+            # Excerpt-level error count reduction (FP + FN) for paired Wilcoxon & exact sign tests
+            err_lo = arr_lo[:, 1] + arr_lo[:, 2]
+            err_hi = arr_hi[:, 1] + arr_hi[:, 2]
+            diff_err = err_lo - err_hi
+            nz = diff_err != 0
+            n_nz = int(np.sum(nz))
+            n_improved = int(np.sum(diff_err > 0))
+            p_wil = float(wilcoxon(err_lo[nz], err_hi[nz]).pvalue) if n_nz > 0 else 1.0
+            p_sign = float(binomtest(n_improved, n_nz, 0.5, alternative="two-sided").pvalue) if n_nz > 0 else 1.0
+
+            # Exact per-gold-index target loss count across all excerpts
+            valid_targets_lost = int(
+                sum(len(lo_set - hi_set) for lo_set, hi_set in zip(pdg[s_lo], pdg[s_hi]))
+            )
+
+            raw_wil_ps.append(p_wil)
+            raw_sign_ps.append(p_sign)
+            paired_contrasts.append(
+                {
+                    "model": m_name,
+                    "contrast": f"{s_hi}_vs_{s_lo}",
+                    "delta_f1_pp_observed": round(float(delta_obs_pp), 2),
+                    "delta_f1_pp_bootstrap_mean": round(float(diff_pp.mean()), 2),
+                    "delta_f1_pp_95ci": [
+                        round(float(np.percentile(diff_pp, 2.5)), 2),
+                        round(float(np.percentile(diff_pp, 97.5)), 2),
+                    ],
+                    "mean_error_delta_per_doc": round(float((err_hi - err_lo).mean()), 3),
+                    "n_nonzero_excerpts": n_nz,
+                    "n_improved_excerpts": n_improved,
+                    "valid_targets_lost": valid_targets_lost,
+                    "wilcoxon_p_raw": p_wil,
+                    "sign_test_p_raw": p_sign,
+                }
+            )
+
+    # Full float64 Holm-Bonferroni step-down adjustment (NO pre-rounding!)
+    wil_holm = holm_adjust(raw_wil_ps)
+    sign_holm = holm_adjust(raw_sign_ps)
+    for rec, wh, sh in zip(paired_contrasts, wil_holm, sign_holm):
+        rec["wilcoxon_p_holm"] = wh
+        rec["sign_test_p_holm"] = sh
+
+    return paired_contrasts
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument(
@@ -562,8 +548,16 @@ def main() -> None:
         help="Score only excerpts with saved v2 JSON calls; never contact a provider.",
     )
     args = ap.parse_args()
-    api_key = "" if args.cached_only else (os.environ.get("CHEMLIT_API_KEY") or os.environ.get("CROSSVERIFY_API_KEY") or "")
-    base_url = os.environ.get("CHEMLIT_BASE_URL") or os.environ.get("CROSSVERIFY_BASE_URL") or "https://api.anthropic.com"
+    api_key = (
+        ""
+        if args.cached_only
+        else (os.environ.get("CHEMLIT_API_KEY") or os.environ.get("CHEMLIT_LLM_API_KEY") or "")
+    )
+    base_url = (
+        os.environ.get("CHEMLIT_BASE_URL")
+        or os.environ.get("CHEMLIT_LLM_BASE_URL")
+        or "https://api.anthropic.com"
+    )
 
     corpus_docs = json.loads((ROOT / "data" / "benchmark_corpus.json").read_text(encoding="utf-8"))["documents"]
     holdout_path = ROOT / "data" / "published_literature_benchmark.json"
@@ -630,81 +624,15 @@ def main() -> None:
         else []
     )
 
-    # Compute excerpt-cluster paired bootstrap 95% CIs and Holm-adjusted Wilcoxon p-values
-    import numpy as np
-    from scipy.stats import wilcoxon
-
-    def _per_doc_counts(m_name: str, docs_list: List[Dict[str, Any]], zero_reg: bool) -> Dict[str, List[Tuple[int, int, int]]]:
-        eng_full = CrossVerificationEngine(mode="full", strict_zero_registry=zero_reg)
-        parser = eng_full.parser
-        per_stage: Dict[str, List[Tuple[int, int, int]]] = {"raw_llm": [], "llm_rdkit": [], "llm_pure_auditor": []}
-        for doc in docs_list:
-            did = doc["doc_id"]
-            txt = doc["text"]
-            raw_txt = traces_by_model[m_name][did]["raw_response"]
-            cands = _llm_json_to_candidates(did, txt, raw_txt, strict_zero_registry=zero_reg)
-            _, prose_mentions = parser.parse_document(text=txt, doc_id=did, page_num=1)
-            stage_map = {
-                "raw_llm": cands,
-                "llm_rdkit": eng_full._run_rdkit_gate(txt, did, copy.deepcopy(cands)).accepted_records,
-                "llm_pure_auditor": eng_full._run_full_dual_audit(txt, did, copy.deepcopy(cands), prose_mentions).accepted_records,
-            }
-            gold_list = doc["gold_records"]
-            for sk, acc in stage_map.items():
-                mg = set()
-                tp_d = fp_d = 0
-                for rec in acc:
-                    hi = None
-                    for gi, g in enumerate(gold_list):
-                        if gi not in mg and _record_matches_gold_mode(rec, g, zero_reg):
-                            hi = gi
-                            break
-                    if hi is not None:
-                        tp_d += 1
-                        mg.add(hi)
-                    else:
-                        fp_d += 1
-                fn_d = len(gold_list) - len(mg)
-                per_stage[sk].append((tp_d, fp_d, fn_d))
-        return per_stage
-
-    rng_b = np.random.default_rng(2026)
-    paired_contrasts = []
-    for m_name in models:
-        pdc = _per_doc_counts(m_name, paired_48, zero_reg=False)
-        for s_hi, s_lo in (("llm_pure_auditor", "raw_llm"), ("llm_pure_auditor", "llm_rdkit")):
-            arr_hi = np.asarray(pdc[s_hi], dtype=float)
-            arr_lo = np.asarray(pdc[s_lo], dtype=float)
-            n_d = len(arr_hi)
-            idx_b = rng_b.integers(0, n_d, size=(10000, n_d))
-            sum_hi = arr_hi[idx_b].sum(axis=1)
-            sum_lo = arr_lo[idx_b].sum(axis=1)
-            f1_hi_b = 2 * sum_hi[:, 0] / np.maximum(1.0, 2 * sum_hi[:, 0] + sum_hi[:, 1] + sum_hi[:, 2])
-            f1_lo_b = 2 * sum_lo[:, 0] / np.maximum(1.0, 2 * sum_lo[:, 0] + sum_lo[:, 1] + sum_lo[:, 2])
-            diff_pp = (f1_hi_b - f1_lo_b) * 100.0
-            # Excerpt-level error count reduction (FP + FN) for paired Wilcoxon signed-rank test
-            err_lo = arr_lo[:, 1] + arr_lo[:, 2]
-            err_hi = arr_hi[:, 1] + arr_hi[:, 2]
-            nz = err_lo != err_hi
-            p_wil = float(wilcoxon(err_lo[nz], err_hi[nz]).pvalue) if np.any(nz) else 1.0
-            false_rej_valid = int(sum(max(0, int(lo_tp - hi_tp)) for (lo_tp, _, _), (hi_tp, _, _) in zip(pdc[s_lo], pdc[s_hi])))
-            paired_contrasts.append(
-                {
-                    "model": m_name,
-                    "contrast": f"{s_hi}_vs_{s_lo}",
-                    "delta_f1_pp_mean": round(float(diff_pp.mean()), 2),
-                    "delta_f1_pp_95ci": [round(float(np.percentile(diff_pp, 2.5)), 2), round(float(np.percentile(diff_pp, 97.5)), 2)],
-                    "mean_error_delta_per_doc": round(float((err_hi - err_lo).mean()), 3),
-                    "valid_targets_lost": false_rej_valid,
-                    "wilcoxon_p_raw": round(p_wil, 6),
-                }
-            )
-    # Holm step-down adjustment across all 6 pre-specified contrasts
-    ord_idx = sorted(range(len(paired_contrasts)), key=lambda i: paired_contrasts[i]["wilcoxon_p_raw"])
-    run_max = 0.0
-    for rnk, oi in enumerate(ord_idx):
-        run_max = max(run_max, min(1.0, paired_contrasts[oi]["wilcoxon_p_raw"] * (len(paired_contrasts) - rnk)))
-        paired_contrasts[oi]["wilcoxon_p_holm"] = round(run_max, 6)
+    paired_contrasts_48 = compute_paired_stage_contrasts(
+        models, paired_48, traces_by_model, zero_reg=False, seed=2026
+    )
+    paired_contrasts_48_zero_reg = compute_paired_stage_contrasts(
+        models, paired_48, traces_by_model, zero_reg=True, seed=2026
+    )
+    paired_contrasts_16 = compute_paired_stage_contrasts(
+        models, paired_16, traces_by_model, zero_reg=True, seed=2026
+    )
 
     det_48_default = evaluate_deterministic_suite(corpus_docs, strict_zero_registry=False)
     det_48_zero_reg = evaluate_deterministic_suite(corpus_docs, strict_zero_registry=True)
@@ -723,7 +651,8 @@ def main() -> None:
         },
         "models": eval_48,
         "models_48_strict_zero_registry": eval_48_zero_reg,
-        "paired_stage_contrasts_48": paired_contrasts,
+        "paired_stage_contrasts_48": paired_contrasts_48,
+        "paired_stage_contrasts_48_strict_zero_registry": paired_contrasts_48_zero_reg,
         "deterministic_zero_registry_ablation_48": {
             "with_reference_registry": det_48_default,
             "strict_zero_registry": det_48_zero_reg,
@@ -734,6 +663,7 @@ def main() -> None:
             "strict_zero_registry": True,
             "deterministic_modes": det_16_zero_reg,
             "models": eval_16,
+            "paired_stage_contrasts_16": paired_contrasts_16,
         },
         "total_cached_llm_calls": len(client._cache),
     }
